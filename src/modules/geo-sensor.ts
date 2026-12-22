@@ -331,12 +331,12 @@ export class GeoService extends EventTarget {
     if (this.orientationHandler) return;
     const handler = (e: DeviceOrientationEvent) => {
       const anyE = e as DeviceOrientationEvent & { webkitCompassHeading?: number; absolute?: boolean };
-      const screenAngle = (window.screen as { orientation?: { angle?: number } })?.orientation?.angle
-        ?? (typeof (window as { orientation?: number }).orientation === 'number' ? (window as { orientation?: number }).orientation! : 0);
       if (typeof anyE.webkitCompassHeading === 'number') {
         this.state.compass = anyE.webkitCompassHeading;
       } else if (typeof e.alpha === 'number') {
-        this.state.compass = (360 - e.alpha + (screenAngle || 0)) % 360;
+        const screenAngle = (window.screen as { orientation?: { angle?: number } })?.orientation?.angle
+          ?? (typeof (window as { orientation?: number }).orientation === 'number' ? (window as { orientation?: number }).orientation! : 0);
+        this.state.compass = (360 - e.alpha + (screenAngle || 0) + 360) % 360;
       }
       this.emit();
     };
