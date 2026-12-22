@@ -21,11 +21,6 @@ export function weatherText(code: number): string {
 
 const CARDINAL8 = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL'];
 
-export function compassText(deg: number): string {
-  const idx = Math.round(((deg % 360) / 45)) % 8;
-  return CARDINAL8[idx];
-}
-
 export function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
 }
@@ -51,7 +46,7 @@ export class GeoService extends EventTarget {
       address: '', addressSource: 'none',
       mockSuspected: false, mockReason: '',
       weather: null, weatherStale: true,
-      compass: null, mapImage: null, mapUpdatedAt: 0,
+      mapImage: null, mapUpdatedAt: 0,
       updatedAt: 0, error: '',
     };
   }
@@ -328,47 +323,7 @@ export class GeoService extends EventTarget {
   }
 
   enableOrientation(): void {
-    if (this.orientationHandler) return;
-    const handler = (e: DeviceOrientationEvent) => {
-      const anyE = e as DeviceOrientationEvent & { webkitCompassHeading?: number; absolute?: boolean };
-      const isAbsolute = anyE.absolute === true || e.type === 'deviceorientationabsolute';
-      const absoluteSupported = 'ondeviceorientationabsolute' in window;
-      // Abaikan event relatif bila event absolut tersedia, agar tidak menimpa.
-      if (absoluteSupported && !isAbsolute && typeof anyE.webkitCompassHeading !== 'number') return;
-      if (typeof anyE.webkitCompassHeading === 'number') {
-        this.state.compass = anyE.webkitCompassHeading;
-      } else if (isAbsolute && typeof e.alpha === 'number' && typeof e.beta === 'number' && typeof e.gamma === 'number') {
-        const degtorad = Math.PI / 180;
-        const _x = e.beta * degtorad;
-        const _y = e.gamma * degtorad;
-        const _z = e.alpha * degtorad;
-        const cX = Math.cos(_x), cY = Math.cos(_y), cZ = Math.cos(_z);
-        const sX = Math.sin(_x), sY = Math.sin(_y), sZ = Math.sin(_z);
-        const Vx = -cZ * sY - sZ * sX * cY;
-        const Vy = -sZ * sY + cZ * sX * cY;
-        let heading = Math.atan2(Vx, Vy) * (180 / Math.PI);
-        if (heading < 0) heading += 360;
-        this.state.compass = heading;
-      } else if (!absoluteSupported && typeof e.alpha === 'number') {
-        this.state.compass = (360 - e.alpha + 360) % 360;
-      }
-      this.emit();
-    };
-    this.orientationHandler = handler;
-    const absoluteSupported = 'ondeviceorientationabsolute' in window;
-    const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
-    if (typeof DOE?.requestPermission === 'function' && !this.orientationPermissionAsked) {
-      this.orientationPermissionAsked = true;
-      DOE.requestPermission()
-        .then((res) => {
-          if (res === 'granted') window.addEventListener('deviceorientation', handler, true);
-        })
-        .catch(() => { /* izin ditolak: kompas nonaktif */ });
-    } else if (absoluteSupported) {
-      window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
-    } else {
-      window.addEventListener('deviceorientation', handler as EventListener, true);
-    }
+    // Kompas dihapus dari aplikasi.
   }
 
   private async persistLast(): Promise<void> {

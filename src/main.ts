@@ -177,8 +177,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const zoom2 = h('button', { class: 'chip', onclick: () => setZoom(2) }, '2x');
   const editQuickBtn = h('button', { class: 'sidebtn', title: 'Edit Cepat', onclick: () => openEditQuick() }, icon('edit', 20));
   const gpsBtn = h('button', { class: 'sidebtn', title: 'Cek lokasi GPS', onclick: () => void refreshGps() }, icon('gps', 20));
-  const compassBtn = h('button', { class: 'sidebtn', title: 'Aktifkan kompas', onclick: () => { geo.enableOrientation(); updateGpsChip(); } }, icon('compass', 20));
-  side.append(zoom1, zoom2, editQuickBtn, gpsBtn, compassBtn);
+  side.append(zoom1, zoom2, editQuickBtn, gpsBtn);
 
   const bottom = h('div', { class: 'cam-bottom' });
   const thumbBtn = h('button', { class: 'thumb-btn', id: 'localThumb', onclick: () => openGallery() });
@@ -237,11 +236,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 46) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
     else if (s.status === 'error') text = `Lokasi: ${s.error}`;
     else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
-    const off = store.template?.elements?.compass?.offset ?? 0;
-    const raw = s.compass;
-    const c = raw === null ? null : ((raw + off) % 360 + 360) % 360;
-    const compassText = c === null ? 'Kompas: —' : `Kompas: ${Math.round(c)}°`;
-    gpsChip.textContent = `${text}  ·  ${compassText}`;
+    gpsChip.textContent = text;
   }
 
   function layoutOverlay(): void {
@@ -287,7 +282,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
       const od = {
         time: now, address: g.address, addressIsManual: tpl.elements.address.preferManual,
         lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-        compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+        mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: verifyOn ? 'pratinjau' : '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
       };
       drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification, store.settings.templateOrientation);
@@ -540,7 +535,7 @@ async function toggleRecording(): Promise<void> {
             const od = {
               time: now, address: g.address, addressIsManual: tpl.elements.address.preferManual,
               lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-              compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+              mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
               hash: '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
             };
             drawOverlay(ctx, w, h, tpl, od, false, store.settings.templateOrientation);
@@ -1210,23 +1205,6 @@ function openEditTemplateSheet(): void {
     item('weather', 'Cuaca', null);
     item('map', 'Peta mini', null);
     item('altitude', 'Ketinggian / elevasi', null);
-    const compassOffsetInput = h('input', { type: 'number', class: 'input', value: String((E as { compass: { offset?: number } }).compass.offset ?? 0), oninput: (e: Event) => { (E as { compass: { offset?: number } }).compass.offset = Number((e.target as HTMLInputElement).value) || 0; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
-    const calibInput = h('input', { type: 'number', class: 'input', placeholder: 'Heading aktual (°)' }) as HTMLInputElement;
-    const calibBtn = h('button', { class: 'btn ghost sm', onclick: () => {
-      const actual = Number(calibInput.value);
-      const cur = geo.snapshot().compass;
-      if (!Number.isFinite(actual) || cur === null) return;
-      const off = ((actual - cur) % 360 + 360) % 360;
-      (E as { compass: { offset?: number } }).compass.offset = off;
-      compassOffsetInput.value = String(off);
-      void store.saveTemplate(tpl);
-      camScreen?.refreshOverlay();
-    } }, 'Kalibrasi');
-    item('compass', 'Kompas', [
-      h('label', { class: 'field' }, h('span', null, 'Offset kalibrasi (°)'), compassOffsetInput),
-      h('label', { class: 'field' }, h('span', null, 'Heading aktual (°)'), calibInput),
-      calibBtn,
-    ]);
     item('photoCode', 'Kode Foto / stempel verifikasi', null);
   }
 

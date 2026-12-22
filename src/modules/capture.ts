@@ -59,7 +59,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
       const od: OverlayData = {
         time: now, address: g.address, addressIsManual: template.elements.address.preferManual,
         lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-        compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+        mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: '', syncMarker: settings.syncMarker, mockSuspected,
       };
       drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
@@ -84,7 +84,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
       const od: OverlayData = {
         time: now, address: g.address, addressIsManual: template.elements.address.preferManual,
         lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-        compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+        mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: hash1, syncMarker: settings.syncMarker, mockSuspected,
       };
       drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);

@@ -52,7 +52,6 @@ export interface TemplateConfig {
     weather: { enabled: boolean };
     map: { enabled: boolean };
     altitude: { enabled: boolean };
-    compass: { enabled: boolean; offset?: number };
     photoCode: { enabled: boolean };
   };
 }
@@ -89,7 +88,6 @@ export interface GeoState {
   mockReason: string;
   weather: WeatherInfo | null;
   weatherStale: boolean;
-  compass: number | null;
   mapImage: HTMLCanvasElement | null;
   mapUpdatedAt: number;
   updatedAt: number;
@@ -210,7 +208,6 @@ export interface OverlayData {
   altitude: number | null;
   accuracy: number | null;
   weather: WeatherInfo | null;
-  compass: number | null;
   mapImage: CanvasImageSource | null;
   logoImg: HTMLImageElement | null;
   avatarImg: HTMLImageElement | null;

@@ -1,5 +1,4 @@
 import type { OverlayData, TemplateConfig, TemplateOrientation, WeatherInfo } from '../types';
-import { compassText } from './geo-sensor';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
 
@@ -623,99 +622,8 @@ export function drawOverlay(
     ctx.restore();
   }
 
-  // Compass
-  const compassEnabled = tpl.elements.compass.enabled;
-  if (compassEnabled) {
-    const d = (wide ? 8.5 : 8) * u;
-    let cx: number; let cy: number;
-    if (mapEnabled) {
-      cx = mapX - d / 2 - 2 * u;
-      cy = mapY + mapH - d / 2;
-    } else {
-      cx = width - pad - innerPad - d / 2;
-      cy = footerBottom - innerPad - d / 2;
-    }
-    if (cx - d / 2 < pad) {
-      cx = pad + d / 2;
-    }
-    const rawDeg = data.compass;
-    const offset = tpl.elements.compass.offset ?? 0;
-    const deg = rawDeg === null ? null : ((rawDeg + offset) % 360 + 360) % 360;
-    ctx.save();
-    // backdrop
-    ctx.fillStyle = 'rgba(9,13,19,0.55)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, d / 2 + 0.6 * u, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, d / 2 + 0.6 * u, 0, Math.PI * 2);
-    ctx.stroke();
-    // ring
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, d / 2 - 0.4 * u, 0, Math.PI * 2);
-    ctx.stroke();
-    // ticks
-    for (let i = 0; i < 8; i++) {
-      const a = (i * 45 * Math.PI) / 180;
-      const r1 = d / 2 - 0.4 * u; const r2 = d / 2 - 1.4 * u;
-      ctx.strokeStyle = 'rgba(255,255,255,.5)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.sin(a) * r1, cy - Math.cos(a) * r1);
-      ctx.lineTo(cx + Math.sin(a) * r2, cy - Math.cos(a) * r2);
-      ctx.stroke();
-    }
-    // needle
-    if (deg !== null) {
-      // Jarum menunjuk utara: putar berlawanan arah heading.
-      const a = (-deg * Math.PI) / 180;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(a);
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.moveTo(0, -d / 2 + 1.6 * u);
-      ctx.lineTo(-1.2 * u, 0);
-      ctx.lineTo(1.2 * u, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,.5)';
-      ctx.beginPath();
-      ctx.moveTo(0, d / 2 - 1.6 * u);
-      ctx.lineTo(-1.2 * u, 0);
-      ctx.lineTo(1.2 * u, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-    // center dot
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 0.8 * u, 0, Math.PI * 2);
-    ctx.fill();
-    // label dir + derajat
-    ctx.fillStyle = 'rgba(255,255,255,.9)';
-    ctx.font = `700 ${2.3 * u}px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    if (deg !== null) {
-      ctx.fillStyle = accent;
-      ctx.fillText(compassText(deg), cx, cy + d * 0.3);
-      ctx.fillStyle = 'rgba(255,255,255,.7)';
-      ctx.font = `500 ${1.9 * u}px ${FONT}`;
-      ctx.fillText(`${Math.round(deg)}°`, cx, cy + d * 0.3 + 2.2 * u);
-    } else {
-      ctx.fillStyle = 'rgba(255,255,255,.5)';
-      ctx.fillText('—', cx, cy + d * 0.3);
-    }
-    ctx.restore();
-  }
+  // (kompas dihapus)
 }
-
 function formatClockSafe(d: Date): string {
   return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':');
 }
