@@ -17,10 +17,44 @@ export function ratioParts(r: PhotoRatio): [number, number] {
   return [a || 1, b || 1];
 }
 
-export function effectiveRatio(ratio: PhotoRatio): PhotoRatio {
-  const landscape = typeof window !== 'undefined' && window.innerWidth >= window.innerHeight;
-  if (ratio === '3:4' || ratio === '4:3') return landscape ? '4:3' : '3:4';
-  if (ratio === '9:16' || ratio === '16:9') return landscape ? '16:9' : '9:16';
+export function isLandscapeOrientation(): boolean {
+  if (typeof window === 'undefined') return false;
+  // Prioritaskan viewport aktual (window/matchMedia) karena frame dirender di viewport.
+  try {
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(orientation: landscape)').matches) return true;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(orientation: portrait)').matches) return false;
+  } catch { /* ignore */ }
+  if (window.innerWidth !== window.innerHeight) {
+    return window.innerWidth > window.innerHeight;
+  }
+  // Fallback ke orientasi perangkat bila viewport persegi.
+  try {
+    const so = (window.screen as unknown as { orientation?: { type?: string; angle?: number } })?.orientation;
+    if (so) {
+      if (typeof so.type === 'string') {
+        if (so.type.startsWith('landscape')) return true;
+        if (so.type.startsWith('portrait')) return false;
+      }
+      if (typeof so.angle === 'number') {
+        if (so.angle === 90 || so.angle === 270) return true;
+        if (so.angle === 0 || so.angle === 180) return false;
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const wo = (window as unknown as { orientation?: number }).orientation;
+    if (typeof wo === 'number') {
+      if (wo === 90 || wo === -90) return true;
+      if (wo === 0 || wo === 180) return false;
+    }
+  } catch { /* ignore */ }
+  return window.innerWidth >= window.innerHeight;
+}
+
+export function effectiveRatio(ratio: PhotoRatio, landscape?: boolean): PhotoRatio {
+  const isLand = landscape ?? isLandscapeOrientation();
+  if (ratio === '3:4' || ratio === '4:3') return isLand ? '4:3' : '3:4';
+  if (ratio === '9:16' || ratio === '16:9') return isLand ? '16:9' : '9:16';
   return '1:1';
 }
 

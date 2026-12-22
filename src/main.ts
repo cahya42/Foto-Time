@@ -296,7 +296,20 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   }
 
   setInterval(() => { if (activeTab === 'foto') refreshOverlay(); }, 1000);
-  window.addEventListener('resize', () => { if (activeTab === 'foto') refreshOverlay(); });
+  const refreshOnOrientation = () => {
+    if (activeTab !== 'foto') return;
+    window.requestAnimationFrame(() => refreshOverlay());
+    window.setTimeout(() => { if (activeTab === 'foto') refreshOverlay(); }, 120);
+    window.setTimeout(() => { if (activeTab === 'foto') refreshOverlay(); }, 320);
+    window.setTimeout(() => { if (activeTab === 'foto') refreshOverlay(); }, 640);
+  };
+  window.addEventListener('resize', refreshOnOrientation);
+  window.addEventListener('orientationchange', refreshOnOrientation);
+  try {
+    const so = (window.screen as unknown as { orientation?: EventTarget }).orientation;
+    so?.addEventListener?.('change', refreshOnOrientation);
+  } catch { /* ignore */ }
+  window.addEventListener('pageshow', refreshOnOrientation);
 
   async function updateThumb(): Promise<void> {
     const photos = await store.listPhotos();
