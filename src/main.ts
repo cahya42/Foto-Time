@@ -239,7 +239,18 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     shutter.style.transform = 'none';
     try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
   };
-  window.addEventListener('resize', clampShutterPos);
+  window.addEventListener('resize', () => {
+    const r = shutter.getBoundingClientRect();
+    if (r.left + r.width > window.innerWidth || r.top + r.height > window.innerHeight || r.left < 0 || r.top < 0) {
+      const d = defaultShutterPos();
+      shutter.style.left = d.left + 'px';
+      shutter.style.top = d.top + 'px';
+      shutter.style.transform = 'none';
+      try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
+    } else {
+      clampShutterPos();
+    }
+  });
   window.addEventListener('orientationchange', () => window.setTimeout(() => {
     const left = parseFloat(shutter.style.left);
     const top = parseFloat(shutter.style.top);
