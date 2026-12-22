@@ -1376,7 +1376,7 @@ function openGallery(): void {
       const card = h('div', { class: 'photo-card' });
       const img = h('img', { src: url, alt: p.code }) as HTMLImageElement;
       img.addEventListener('click', () => openPhotoViewer(p));
-      const meta = h('div', { class: 'photo-meta' }, h('strong', null, p.code), h('div', { class: 'muted small' }, new Date(p.createdAt).toLocaleString('id-ID')));
+      const meta = h('div', { class: 'photo-meta' }, h('strong', null, p.code), h('div', { class: 'muted small' }, new Date(p.createdAt).toLocaleString('id-ID')), p.hasOriginal ? h('div', { class: 'muted small' }, 'Asli (tanpa template) tersedia') : null);
       card.append(img, meta);
       grid.append(card);
     }
@@ -1387,9 +1387,10 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
   const overlay = h('div', { class: 'modal-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
   const card = h('div', { class: 'viewer-card' });
   void (async () => {
-    const blob = await store.getPhotoBlob(p, 'wm');
-    const url = blob ? URL.createObjectURL(blob) : '';
-    const img = h('img', { src: url, alt: p.code, class: 'viewer-img' });
+    const wmBlob = await store.getPhotoBlob(p, 'wm');
+    const origBlob = p.hasOriginal ? await store.getPhotoBlob(p, 'orig') : null;
+    let currentUrl = wmBlob ? URL.createObjectURL(wmBlob) : '';
+    const img = h('img', { src: currentUrl, alt: p.code, class: 'viewer-img' }) as HTMLImageElement;
     const meta = h('div', { class: 'viewer-meta' },
       h('h3', null, p.code),
       h('div', null, new Date(p.createdAt).toLocaleString('id-ID')),
@@ -1401,7 +1402,12 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
       h('div', { class: 'muted small' }, `Sinkron: ${p.syncMarker} · ${p.mockSuspected ? 'Mock terdeteksi' : 'Non-mock'}`)
     );
     const actions = h('div', { class: 'btn-row' });
-    const dl = h('button', { class: 'btn ghost', onclick: () => { if (blob) downloadBlob(blob, `${p.code}.jpg`); } }, 'Unduh');
+    let currentBlob: Blob | null = wmBlob;
+    const dl = h('button', { class: 'btn ghost', onclick: () => { if (currentBlob) downloadBlob(currentBlob, `${p.code}.jpg`); } }, 'Unduh (dengan template)');
+    const dlOrig = p.hasOriginal && origBlob ? h('button', { class: 'btn ghost', onclick: () => { if (origBlob) downloadBlob(origBlob, `${p.code}_asli.jpg`); } }, 'Unduh asli (tanpa template)') : null;
+    const toggle = p.hasOriginal && origBlob ? h('button', { class: 'btn ghost', onclick: () => {
+      if (currentBlob === wmBlob) { currentBlob = origBlob; if (origBlob) img.src = URL.createObjectURL(origBlob); } else { currentBlob = wmBlob; if (wmBlob) img.src = URL.createObjectURL(wmBlob); }
+    } }, 'Lihat asli/tanpa template') : null;
     const del = h('button', { class: 'btn danger', onclick: async () => {
       const ok = await confirmDialog({ title: 'Hapus foto?', message: `Hapus ${p.code}?`, danger: true, confirmText: 'Hapus' });
       if (!ok) return;
@@ -1412,6 +1418,8 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
       if (activeTab === 'laporan') void refreshReports();
     } }, 'Hapus');
     const close = h('button', { class: 'btn ghost', onclick: () => overlay.remove() }, 'Tutup');
+    if (dlOrig) actions.append(dlOrig);
+    if (toggle) actions.append(toggle);
     actions.append(dl, del, close);
     card.append(img, meta, actions);
   })();
