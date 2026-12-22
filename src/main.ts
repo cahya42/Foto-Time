@@ -194,26 +194,27 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const shutterInner = h('span', { class: 'shutter-inner' });
   shutter.append(shutterInner);
   // Tombol shutter bisa dipindah-pindah (drag).
-  shutter.style.position = 'absolute';
-  shutter.style.zIndex = '8';
-  shutter.style.bottom = '14px';
+  shutter.style.position = 'fixed';
+  shutter.style.zIndex = '9999';
   shutter.style.left = '50%';
+  shutter.style.bottom = '24px';
   shutter.style.transform = 'translateX(-50%)';
   let shutterMoved = false;
-  let sStartX = 0, sStartY = 0, sBaseLeft = 0, sBaseBottom = 0;
+  let sStartX = 0, sStartY = 0, sBaseLeft = 0, sBaseTop = 0;
   const loadShutterPos = () => {
     try {
       const raw = localStorage.getItem('shutterPos');
       if (!raw) return;
       const p = JSON.parse(raw);
       const left = typeof p.left === 'string' ? p.left : '';
-      const bottom = typeof p.bottom === 'string' ? p.bottom : '';
+      const top = typeof p.top === 'string' ? p.top : '';
       const ln = parseFloat(left);
-      const bn = parseFloat(bottom);
-      if (!Number.isFinite(ln) || !Number.isFinite(bn)) return;
-      if (ln < 0 || bn < 0) return;
+      const tn = parseFloat(top);
+      if (!Number.isFinite(ln) || !Number.isFinite(tn)) return;
+      if (ln < 0 || tn < 0) return;
       shutter.style.left = left;
-      shutter.style.bottom = bottom;
+      shutter.style.top = top;
+      shutter.style.bottom = 'auto';
       shutter.style.transform = 'none';
     } catch { /* */ }
   };
@@ -222,9 +223,8 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     shutterMoved = false;
     sStartX = e.clientX; sStartY = e.clientY;
     const r = shutter.getBoundingClientRect();
-    const pr = viewport.getBoundingClientRect();
-    sBaseLeft = r.left - pr.left;
-    sBaseBottom = pr.bottom - r.bottom;
+    sBaseLeft = r.left;
+    sBaseTop = r.top;
     shutter.setPointerCapture(e.pointerId);
   });
   shutter.addEventListener('pointermove', (e: PointerEvent) => {
@@ -232,15 +232,16 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     const dx = e.clientX - sStartX;
     const dy = e.clientY - sStartY;
     if (Math.abs(dx) + Math.abs(dy) > 6) shutterMoved = true;
-    const nl = Math.max(0, Math.min(viewport.clientWidth - shutter.offsetWidth, sBaseLeft + dx));
-    const nb = Math.max(0, Math.min(viewport.clientHeight - shutter.offsetHeight, sBaseBottom - dy));
+    const nl = Math.max(0, Math.min(window.innerWidth - shutter.offsetWidth, sBaseLeft + dx));
+    const nt = Math.max(0, Math.min(window.innerHeight - shutter.offsetHeight, sBaseTop + dy));
     shutter.style.left = nl + 'px';
-    shutter.style.bottom = nb + 'px';
+    shutter.style.top = nt + 'px';
+    shutter.style.bottom = 'auto';
     shutter.style.transform = 'none';
   });
   shutter.addEventListener('pointerup', (e: PointerEvent) => {
     try { shutter.releasePointerCapture(e.pointerId); } catch { /* */ }
-    try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, bottom: shutter.style.bottom })); } catch { /* */ }
+    try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
   });
 
   const tplBtn = h('button', { class: 'tpl-btn', id: 'tplBtn', onclick: () => openTemplatePicker() });
