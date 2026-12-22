@@ -198,9 +198,16 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   shutter.style.zIndex = '9999';
   shutter.style.touchAction = 'none';
   shutter.style.userSelect = 'none';
-  shutter.style.left = '50%';
-  shutter.style.top = (window.innerHeight - 98) + 'px';
-  shutter.style.transform = 'translateX(-50%)';
+  const defaultShutterPos = () => {
+    if (window.innerHeight >= window.innerWidth) {
+      return { left: Math.round((window.innerWidth - 74) / 2), top: window.innerHeight - 98 };
+    }
+    return { left: window.innerWidth - 98, top: Math.round((window.innerHeight - 74) / 2) };
+  };
+  const d0 = defaultShutterPos();
+  shutter.style.left = d0.left + 'px';
+  shutter.style.top = d0.top + 'px';
+  shutter.style.transform = 'none';
   let shutterMoved = false;
   let sStartX = 0, sStartY = 0, sBaseLeft = 0, sBaseTop = 0;
   const loadShutterPos = () => {
@@ -214,6 +221,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
       const tn = parseFloat(top);
       if (!Number.isFinite(ln) || !Number.isFinite(tn)) return;
       if (ln < 0 || tn < 0) return;
+      if (ln > window.innerWidth - 40 || tn > window.innerHeight - 40) return;
       shutter.style.left = left;
       shutter.style.top = top;
       shutter.style.bottom = 'auto';
@@ -232,8 +240,19 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
   };
   window.addEventListener('resize', clampShutterPos);
-  window.addEventListener('orientationchange', () => window.setTimeout(clampShutterPos, 300));
-  clampShutterPos();
+  window.addEventListener('orientationchange', () => window.setTimeout(() => {
+    const left = parseFloat(shutter.style.left);
+    const top = parseFloat(shutter.style.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top) || left > window.innerWidth - 40 || top > window.innerHeight - 40) {
+      const d = defaultShutterPos();
+      shutter.style.left = d.left + 'px';
+      shutter.style.top = d.top + 'px';
+      shutter.style.transform = 'none';
+      try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
+    } else {
+      clampShutterPos();
+    }
+  }, 300));
   shutter.addEventListener('pointerdown', (e: PointerEvent) => {
     shutterMoved = false;
     sStartX = e.clientX; sStartY = e.clientY;
