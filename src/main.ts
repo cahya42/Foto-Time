@@ -190,16 +190,58 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const thumbLabel = h('span', null, 'Foto Lokal');
   thumbBtn.append(thumbImg, thumbLabel);
 
-  const shutter = h('button', { class: 'shutter', id: 'shutterBtn', onclick: () => void handleShutter() });
+  const shutter = h('button', { class: 'shutter', id: 'shutterBtn', onclick: () => { if (shutterMoved) { shutterMoved = false; return; } void handleShutter(); } });
   const shutterInner = h('span', { class: 'shutter-inner' });
   shutter.append(shutterInner);
+  // Tombol shutter bisa dipindah-pindah (drag).
+  shutter.style.position = 'absolute';
+  shutter.style.bottom = '14px';
+  shutter.style.left = '50%';
+  shutter.style.transform = 'translateX(-50%)';
+  let shutterMoved = false;
+  let sStartX = 0, sStartY = 0, sBaseLeft = 0, sBaseBottom = 0;
+  const loadShutterPos = () => {
+    try {
+      const raw = localStorage.getItem('shutterPos');
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      if (typeof p.left === 'string') shutter.style.left = p.left;
+      if (typeof p.bottom === 'string') shutter.style.bottom = p.bottom;
+      shutter.style.transform = 'none';
+    } catch { /* */ }
+  };
+  loadShutterPos();
+  shutter.addEventListener('pointerdown', (e: PointerEvent) => {
+    shutterMoved = false;
+    sStartX = e.clientX; sStartY = e.clientY;
+    const r = shutter.getBoundingClientRect();
+    const pr = viewport.getBoundingClientRect();
+    sBaseLeft = r.left - pr.left;
+    sBaseBottom = pr.bottom - r.bottom;
+    shutter.setPointerCapture(e.pointerId);
+  });
+  shutter.addEventListener('pointermove', (e: PointerEvent) => {
+    if (!shutter.hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - sStartX;
+    const dy = e.clientY - sStartY;
+    if (Math.abs(dx) + Math.abs(dy) > 6) shutterMoved = true;
+    const nl = Math.max(0, Math.min(viewport.clientWidth - shutter.offsetWidth, sBaseLeft + dx));
+    const nb = Math.max(0, Math.min(viewport.clientHeight - shutter.offsetHeight, sBaseBottom - dy));
+    shutter.style.left = nl + 'px';
+    shutter.style.bottom = nb + 'px';
+    shutter.style.transform = 'none';
+  });
+  shutter.addEventListener('pointerup', (e: PointerEvent) => {
+    try { shutter.releasePointerCapture(e.pointerId); } catch { /* */ }
+    try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, bottom: shutter.style.bottom })); } catch { /* */ }
+  });
 
   const tplBtn = h('button', { class: 'tpl-btn', id: 'tplBtn', onclick: () => openTemplatePicker() });
   const tplMini = h('canvas', { class: 'tpl-mini', id: 'tplMini' }) as HTMLCanvasElement;
   const tplText = h('span', { class: 'tpl-text' }, h('span', { class: 'tpl-name', id: 'tplName' }, store.template.name), h('small', null, 'Templat'));
   tplBtn.append(tplMini, tplText);
 
-  bottom.append(thumbBtn, shutter, tplBtn);
+  bottom.append(thumbBtn, tplBtn);
   viewport.append(frame, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
