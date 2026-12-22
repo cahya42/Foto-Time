@@ -1,4 +1,4 @@
-import type { OverlayData, TemplateConfig, WeatherInfo } from '../types';
+import type { OverlayData, TemplateConfig, TemplateOrientation, WeatherInfo } from '../types';
 import { compassText } from './geo-sensor';
 
 const FONT = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
@@ -150,7 +150,8 @@ export function drawOverlay(
   height: number,
   template: TemplateConfig,
   data: OverlayData,
-  verification: boolean
+  verification: boolean,
+  orientation: TemplateOrientation = 'auto'
 ): void {
   const u = uUnit(width, height);
   const accent = template.accent || '#fbbf24';
@@ -159,7 +160,9 @@ export function drawOverlay(
   const innerPad = 2.8 * u;
   const footerW = width - 2 * pad;
   const colW = footerW - 2 * innerPad;
-  const wide = width / height >= 1.12;
+  let wide = width / height >= 1.12;
+  if (orientation === 'portrait') wide = false;
+  if (orientation === 'landscape') wide = true;
   const tpl = template;
 
   // Brand column (kiri)

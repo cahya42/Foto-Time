@@ -62,7 +62,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
         compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: '', syncMarker: settings.syncMarker, mockSuspected,
       };
-      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification);
+      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
     },
   });
   const blob1 = await canvasToBlob(pass1, 'image/jpeg', 0.92);
@@ -87,7 +87,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
         compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: hash1, syncMarker: settings.syncMarker, mockSuspected,
       };
-      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification);
+      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
     },
   });
   const wmBlob = await canvasToBlob(pass2, 'image/jpeg', 0.92);

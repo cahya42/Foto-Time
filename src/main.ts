@@ -282,7 +282,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
         compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: verifyOn ? 'pratinjau' : '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
       };
-      drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification);
+      drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification, store.settings.templateOrientation);
     });
   }
 
@@ -522,7 +522,7 @@ async function toggleRecording(): Promise<void> {
               compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
               hash: '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
             };
-            drawOverlay(ctx, w, h, tpl, od, false);
+            drawOverlay(ctx, w, h, tpl, od, false, store.settings.templateOrientation);
           } : null,
         };
       },
