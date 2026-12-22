@@ -1,7 +1,7 @@
 import { h, toast, confirmDialog, promptDialog, downloadBlob } from './core/dom';
 import { store } from './context';
 import { geo } from './context';
-import { CameraController, ratioParts } from './modules/camera';
+import { CameraController, ratioParts, effectiveRatio } from './modules/camera';
 import { setCameraController } from './modules/capture';
 import { capturePhoto } from './modules/capture';
 import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
@@ -238,7 +238,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
 
   function layoutOverlay(): void {
     const vRect = viewport.getBoundingClientRect();
-    const [rw, rh] = ratioParts(store.settings.ratio);
+    const [rw, rh] = ratioParts(effectiveRatio(store.settings.ratio));
     const targetAspect = (rw || 1) / (rh || 1);
     const viewAspect = vRect.width / vRect.height;
     let bw = vRect.width; let bh = vRect.height;

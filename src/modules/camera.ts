@@ -17,6 +17,13 @@ export function ratioParts(r: PhotoRatio): [number, number] {
   return [a || 1, b || 1];
 }
 
+export function effectiveRatio(ratio: PhotoRatio): PhotoRatio {
+  const landscape = typeof window !== 'undefined' && window.innerWidth >= window.innerHeight;
+  if (ratio === '3:4' || ratio === '4:3') return landscape ? '4:3' : '3:4';
+  if (ratio === '9:16' || ratio === '16:9') return landscape ? '16:9' : '9:16';
+  return '1:1';
+}
+
 export function targetDims(ratio: PhotoRatio, resolution: 'standar' | 'tinggi'): { w: number; h: number } {
   const [rw, rh] = ratioParts(ratio);
   const short = resolution === 'tinggi' ? 1440 : 1080;

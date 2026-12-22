@@ -1,6 +1,6 @@
 import { store } from './local-storage';
 import { geo as geoService } from '../context';
-import { CameraController, renderFrame, canvasToBlob, targetDims } from './camera';
+import { CameraController, renderFrame, canvasToBlob, targetDims, effectiveRatio } from './camera';
 import { drawOverlay, effectiveAddress, loadImage } from './template-renderer';
 import { sha256Hex, computePhotoHash, makePhotoCode, buildVerificationMeta } from './verification-hash';
 import type { PhotoRecord, OverlayData } from '../types';
@@ -35,7 +35,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
   await store.kvSet('capture:pending', { id: captureId, startedAt: now.getTime() });
   const code = makePhotoCode(now);
   // hash placeholder awal (hash akhir dihitung setelah render)
-  const dims = targetDims(settings.ratio, settings.resolution);
+  const dims = targetDims(effectiveRatio(settings.ratio), settings.resolution);
   const [logoImg, avatarImg] = await Promise.all([
     loadImage(template.elements.logo.dataUrl),
     loadImage(template.elements.nameCard.photo),
