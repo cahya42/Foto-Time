@@ -18,6 +18,7 @@ let verifyOn = store.settings.verifyPhoto;
 let camScreen: { root: HTMLElement; refreshOverlay: () => void } | null = null;
 let camFrame: HTMLElement | null = null;
 let shutterHandler: (() => void) | null = null;
+let shutterEl: HTMLElement | null = null;
 let voiceRecognition: { stop: () => void } | null = null;
 
 // ---------- root shell ----------
@@ -74,6 +75,7 @@ function switchTab(tab: Tab): void {
   topbar.style.display = fotoMode ? 'none' : '';
   bottomnav.style.display = fotoMode ? 'none' : '';
   renderTopbar();
+  updateShutterVisibility();
   if (tab === 'foto') {
     if (!camera.isRunning) void camera.start('environment');
     camScreen?.refreshOverlay();
@@ -87,6 +89,18 @@ function switchTab(tab: Tab): void {
   if (tab === 'checklist') void refreshChecklists();
   if (tab === 'video') void refreshVideos();
 }
+
+function updateShutterVisibility(): void {
+  if (!shutterEl) return;
+  const hasOverlay = !!document.querySelector('.drawer-backdrop, .sheet-backdrop, .modal-backdrop');
+  shutterEl.style.display = (activeTab === 'foto' && !hasOverlay) ? '' : 'none';
+}
+
+// Sembunyikan tombol shutter saat menu/dialog lain terbuka.
+try {
+  const obs = new MutationObserver(() => updateShutterVisibility());
+  obs.observe(document.body, { childList: true, subtree: true });
+} catch { /* */ }
 
 // ---------- topbar ----------
 function renderTopbar(): void {
@@ -191,6 +205,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   thumbBtn.append(thumbImg, thumbLabel);
 
   const shutter = h('button', { class: 'shutter', id: 'shutterBtn', onclick: () => { if (shutterMoved) { shutterMoved = false; return; } void handleShutter(); } });
+  shutterEl = shutter;
   const shutterInner = h('span', { class: 'shutter-inner' });
   shutter.append(shutterInner);
   // Tombol shutter bisa dipindah-pindah (drag).
