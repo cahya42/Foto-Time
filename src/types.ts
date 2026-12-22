@@ -1,12 +1,13 @@
 export type PhotoRatio = '3:4' | '4:3' | '1:1' | '9:16' | '16:9';
 export type CamFilter = 'none' | 'cerah' | 'kontras' | 'hangat' | 'dingin' | 'kecantikan';
 export type TemplateOrientation = 'auto' | 'portrait' | 'landscape';
+export type PhotoResolution = '720' | '1080' | '1440';
 
 export interface AppSettings {
   ratio: PhotoRatio;
   timer: 0 | 3 | 5 | 10;
   filter: CamFilter;
-  resolution: 'standar' | 'tinggi';
+  resolution: PhotoResolution;
   mirrorFront: boolean;
   grid: boolean;
   shutterSound: boolean;

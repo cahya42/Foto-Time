@@ -11,7 +11,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ratio: '3:4',
   timer: 0,
   filter: 'none',
-  resolution: 'standar',
+  resolution: '1080',
   mirrorFront: true,
   grid: false,
   shutterSound: true,
@@ -71,7 +71,13 @@ export class LocalStore extends EventTarget {
   private async doInit(): Promise<void> {
     try {
       const s = await idbGet<AppSettings>('kv', 'settings');
-      if (s) this.settings = { ...DEFAULT_SETTINGS, ...s };
+      if (s) {
+        const r = (s as { resolution?: string }).resolution;
+        if (r === 'standar') (s as { resolution: string }).resolution = '1080';
+        else if (r === 'tinggi') (s as { resolution: string }).resolution = '1440';
+        else if (!['720', '1080', '1440'].includes(r ?? '')) (s as { resolution: string }).resolution = '1080';
+        this.settings = { ...DEFAULT_SETTINGS, ...s } as AppSettings;
+      }
       const t = await idbGet<TemplateConfig>('kv', 'template');
       if (t) this.template = { ...clone(DEFAULT_TEMPLATE), ...t, version: t.version ?? 1, customFields: Array.isArray(t.customFields) ? t.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...t.elements } };
       const p = await idbGet<TemplatePreset[]>('kv', 'presets');

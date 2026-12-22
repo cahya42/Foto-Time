@@ -1,5 +1,5 @@
 import { h, playShutterSound } from '../core/dom';
-import type { CamFilter, PhotoRatio } from '../types';
+import type { CamFilter, PhotoRatio, PhotoResolution } from '../types';
 
 export type Facing = 'environment' | 'user';
 
@@ -58,9 +58,9 @@ export function effectiveRatio(ratio: PhotoRatio, landscape?: boolean): PhotoRat
   return '1:1';
 }
 
-export function targetDims(ratio: PhotoRatio, resolution: 'standar' | 'tinggi'): { w: number; h: number } {
+export function targetDims(ratio: PhotoRatio, resolution: PhotoResolution): { w: number; h: number } {
   const [rw, rh] = ratioParts(ratio);
-  const short = resolution === 'tinggi' ? 1440 : 1080;
+  const short = Number(resolution) || 1080;
   const long = Math.round(short * (Math.max(rw, rh) / Math.min(rw, rh)));
   if (rw >= rh) return { w: long, h: short };
   return { w: short, h: long };

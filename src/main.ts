@@ -914,7 +914,7 @@ function openDrawer(): void {
   body.append(rowSelect('Rasio foto', 'ratio', [['3:4', '3:4 (Potret)'], ['4:3', '4:3 (Lanskap)'], ['1:1', '1:1'], ['9:16', '9:16'], ['16:9', '16:9']]));
   body.append(rowSelect('Timer', 'timer', [['0', 'Nonaktif'], ['3', '3 detik'], ['5', '5 detik'], ['10', '10 detik']]));
   body.append(rowSelect('Filter', 'filter', [['none', 'Normal'], ['cerah', 'Cerah'], ['kontras', 'Kontras'], ['hangat', 'Hangat'], ['dingin', 'Dingin'], ['kecantikan', 'Kecantikan']]));
-  body.append(rowSelect('Resolusi', 'resolution', [['standar', 'Standar'], ['tinggi', 'Tinggi']]));
+  body.append(rowSelect('Resolusi', 'resolution', [['720', '720 px'], ['1080', '1080 px'], ['1440', '1440 px']]));
   body.append(rowSwitch('Mode Cermin (kamera depan)', 'mirrorFront'));
   body.append(rowSwitch('Garis Kisi', 'grid'));
   body.append(rowSwitch('Suara Kamera', 'shutterSound'));
