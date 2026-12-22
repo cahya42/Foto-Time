@@ -1446,7 +1446,7 @@ async function bootstrap(): Promise<void> {
   const enableOri = () => { geo.enableOrientation(); };
   window.addEventListener('click', enableOri, { once: true });
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => { /* opsional */ });
+    navigator.serviceWorker.register('./sw.js').then((reg) => { try { reg.update(); } catch { /* */ } }).catch(() => { /* opsional */ });
   }
   // switchTab already called above
 }

@@ -331,11 +331,18 @@ export class GeoService extends EventTarget {
     if (this.orientationHandler) return;
     const handler = (e: DeviceOrientationEvent) => {
       const anyE = e as DeviceOrientationEvent & { webkitCompassHeading?: number; absolute?: boolean };
+      const screenAngle = (window.screen as { orientation?: { angle?: number } })?.orientation?.angle
+        ?? (typeof (window as { orientation?: number }).orientation === 'number' ? (window as { orientation?: number }).orientation! : 0);
       if (typeof anyE.webkitCompassHeading === 'number') {
         this.state.compass = anyE.webkitCompassHeading;
+      } else if (anyE.absolute && typeof e.alpha === 'number' && typeof e.beta === 'number' && typeof e.gamma === 'number') {
+        // Kompensasi kemiringan (tilt) agar akurat saat HP tegak.
+        let compass = -(e.alpha + (e.beta * e.gamma) / 90);
+        compass -= Math.floor(compass / 360) * 360;
+        if (compass < 0) compass += 360;
+        compass = (compass + (screenAngle || 0)) % 360;
+        this.state.compass = compass;
       } else if (typeof e.alpha === 'number') {
-        const screenAngle = (window.screen as { orientation?: { angle?: number } })?.orientation?.angle
-          ?? (typeof (window as { orientation?: number }).orientation === 'number' ? (window as { orientation?: number }).orientation! : 0);
         this.state.compass = (360 - e.alpha + (screenAngle || 0) + 360) % 360;
       }
       this.emit();
