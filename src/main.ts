@@ -196,8 +196,10 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   // Tombol shutter bisa dipindah-pindah (drag).
   shutter.style.position = 'fixed';
   shutter.style.zIndex = '9999';
+  shutter.style.touchAction = 'none';
+  shutter.style.userSelect = 'none';
   shutter.style.left = '50%';
-  shutter.style.bottom = '24px';
+  shutter.style.top = (window.innerHeight - 98) + 'px';
   shutter.style.transform = 'translateX(-50%)';
   let shutterMoved = false;
   let sStartX = 0, sStartY = 0, sBaseLeft = 0, sBaseTop = 0;
@@ -219,6 +221,19 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     } catch { /* */ }
   };
   loadShutterPos();
+  const clampShutterPos = () => {
+    const r = shutter.getBoundingClientRect();
+    const nl = Math.max(0, Math.min(window.innerWidth - r.width, r.left));
+    const nt = Math.max(0, Math.min(window.innerHeight - r.height, r.top));
+    shutter.style.left = nl + 'px';
+    shutter.style.top = nt + 'px';
+    shutter.style.bottom = 'auto';
+    shutter.style.transform = 'none';
+    try { localStorage.setItem('shutterPos', JSON.stringify({ left: shutter.style.left, top: shutter.style.top })); } catch { /* */ }
+  };
+  window.addEventListener('resize', clampShutterPos);
+  window.addEventListener('orientationchange', () => window.setTimeout(clampShutterPos, 300));
+  clampShutterPos();
   shutter.addEventListener('pointerdown', (e: PointerEvent) => {
     shutterMoved = false;
     sStartX = e.clientX; sStartY = e.clientY;
