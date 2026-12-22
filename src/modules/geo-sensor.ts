@@ -331,10 +331,13 @@ export class GeoService extends EventTarget {
     if (this.orientationHandler) return;
     const handler = (e: DeviceOrientationEvent) => {
       const anyE = e as DeviceOrientationEvent & { webkitCompassHeading?: number; absolute?: boolean };
+      const isAbsolute = anyE.absolute === true || e.type === 'deviceorientationabsolute';
+      const absoluteSupported = 'ondeviceorientationabsolute' in window;
+      // Abaikan event relatif bila event absolut tersedia, agar tidak menimpa.
+      if (absoluteSupported && !isAbsolute && typeof anyE.webkitCompassHeading !== 'number') return;
       if (typeof anyE.webkitCompassHeading === 'number') {
         this.state.compass = anyE.webkitCompassHeading;
-      } else if (typeof e.alpha === 'number' && typeof e.beta === 'number' && typeof e.gamma === 'number') {
-        // Rumus W3C untuk heading kompas dengan kompensasi tilt.
+      } else if (isAbsolute && typeof e.alpha === 'number' && typeof e.beta === 'number' && typeof e.gamma === 'number') {
         const degtorad = Math.PI / 180;
         const _x = e.beta * degtorad;
         const _y = e.gamma * degtorad;
@@ -346,12 +349,13 @@ export class GeoService extends EventTarget {
         let heading = Math.atan2(Vx, Vy) * (180 / Math.PI);
         if (heading < 0) heading += 360;
         this.state.compass = heading;
-      } else if (typeof e.alpha === 'number') {
+      } else if (!absoluteSupported && typeof e.alpha === 'number') {
         this.state.compass = (360 - e.alpha + 360) % 360;
       }
       this.emit();
     };
     this.orientationHandler = handler;
+    const absoluteSupported = 'ondeviceorientationabsolute' in window;
     const DOE = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
     if (typeof DOE?.requestPermission === 'function' && !this.orientationPermissionAsked) {
       this.orientationPermissionAsked = true;
@@ -360,8 +364,9 @@ export class GeoService extends EventTarget {
           if (res === 'granted') window.addEventListener('deviceorientation', handler, true);
         })
         .catch(() => { /* izin ditolak: kompas nonaktif */ });
-    } else {
+    } else if (absoluteSupported) {
       window.addEventListener('deviceorientationabsolute', handler as EventListener, true);
+    } else {
       window.addEventListener('deviceorientation', handler as EventListener, true);
     }
   }
