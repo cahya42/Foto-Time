@@ -1209,8 +1209,21 @@ function openEditTemplateSheet(): void {
     item('map', 'Peta mini', null);
     item('altitude', 'Ketinggian / elevasi', null);
     const compassOffsetInput = h('input', { type: 'number', class: 'input', value: String((E as { compass: { offset?: number } }).compass.offset ?? 0), oninput: (e: Event) => { (E as { compass: { offset?: number } }).compass.offset = Number((e.target as HTMLInputElement).value) || 0; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    const calibInput = h('input', { type: 'number', class: 'input', placeholder: 'Heading aktual (°)' }) as HTMLInputElement;
+    const calibBtn = h('button', { class: 'btn ghost sm', onclick: () => {
+      const actual = Number(calibInput.value);
+      const cur = geo.snapshot().compass;
+      if (!Number.isFinite(actual) || cur === null) return;
+      const off = ((actual - cur) % 360 + 360) % 360;
+      (E as { compass: { offset?: number } }).compass.offset = off;
+      compassOffsetInput.value = String(off);
+      void store.saveTemplate(tpl);
+      camScreen?.refreshOverlay();
+    } }, 'Kalibrasi');
     item('compass', 'Kompas', [
       h('label', { class: 'field' }, h('span', null, 'Offset kalibrasi (°)'), compassOffsetInput),
+      h('label', { class: 'field' }, h('span', null, 'Heading aktual (°)'), calibInput),
+      calibBtn,
     ]);
     item('photoCode', 'Kode Foto / stempel verifikasi', null);
   }
