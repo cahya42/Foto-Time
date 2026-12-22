@@ -237,7 +237,9 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 46) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
     else if (s.status === 'error') text = `Lokasi: ${s.error}`;
     else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
-    const c = s.compass;
+    const off = store.template?.elements?.compass?.offset ?? 0;
+    const raw = s.compass;
+    const c = raw === null ? null : ((raw + off) % 360 + 360) % 360;
     const compassText = c === null ? 'Kompas: —' : `Kompas: ${Math.round(c)}°`;
     gpsChip.textContent = `${text}  ·  ${compassText}`;
   }
