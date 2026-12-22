@@ -331,19 +331,23 @@ export class GeoService extends EventTarget {
     if (this.orientationHandler) return;
     const handler = (e: DeviceOrientationEvent) => {
       const anyE = e as DeviceOrientationEvent & { webkitCompassHeading?: number; absolute?: boolean };
-      const screenAngle = (window.screen as { orientation?: { angle?: number } })?.orientation?.angle
-        ?? (typeof (window as { orientation?: number }).orientation === 'number' ? (window as { orientation?: number }).orientation! : 0);
       if (typeof anyE.webkitCompassHeading === 'number') {
         this.state.compass = anyE.webkitCompassHeading;
       } else if (typeof e.alpha === 'number' && typeof e.beta === 'number' && typeof e.gamma === 'number') {
-        // Kompensasi kemiringan (tilt) agar akurat saat HP tegak.
-        let compass = -(e.alpha + (e.beta * e.gamma) / 90);
-        compass -= Math.floor(compass / 360) * 360;
-        if (compass < 0) compass += 360;
-        compass = (compass + (screenAngle || 0)) % 360;
-        this.state.compass = compass;
+        // Rumus W3C untuk heading kompas dengan kompensasi tilt.
+        const degtorad = Math.PI / 180;
+        const _x = e.beta * degtorad;
+        const _y = e.gamma * degtorad;
+        const _z = e.alpha * degtorad;
+        const cX = Math.cos(_x), cY = Math.cos(_y), cZ = Math.cos(_z);
+        const sX = Math.sin(_x), sY = Math.sin(_y), sZ = Math.sin(_z);
+        const Vx = -cZ * sY - sZ * sX * cY;
+        const Vy = -sZ * sY + cZ * sX * cY;
+        let heading = Math.atan2(Vx, Vy) * (180 / Math.PI);
+        if (heading < 0) heading += 360;
+        this.state.compass = heading;
       } else if (typeof e.alpha === 'number') {
-        this.state.compass = (360 - e.alpha + (screenAngle || 0) + 360) % 360;
+        this.state.compass = (360 - e.alpha + 360) % 360;
       }
       this.emit();
     };
