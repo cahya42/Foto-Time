@@ -1,0 +1,1110 @@
+import { h, toast, confirmDialog, promptDialog, downloadBlob } from './core/dom';
+import { store } from './context';
+import { geo } from './context';
+import { CameraController } from './modules/camera';
+import { setCameraController } from './modules/capture';
+import { capturePhoto } from './modules/capture';
+import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
+import { icon } from './ui/icons';
+import './styles.css';
+
+// ---------- global state ----------
+const camera = new CameraController();
+setCameraController(camera);
+
+type Tab = 'laporan' | 'video' | 'foto' | 'absensi' | 'checklist';
+let activeTab: Tab = 'foto';
+let verifyOn = store.settings.verifyPhoto;
+let camScreen: { root: HTMLElement; refreshOverlay: () => void } | null = null;
+
+// ---------- root shell ----------
+const app = document.getElementById('app')!;
+app.innerHTML = '';
+const topbar = h('header', { class: 'topbar', id: 'topbar' });
+const stage = h('main', { class: 'stage', id: 'stage' });
+const bottomnav = h('nav', { class: 'bottomnav', id: 'bottomnav' });
+const sheetsRoot = h('div', { id: 'sheetsRoot' });
+app.append(topbar, stage, bottomnav, sheetsRoot);
+
+const screenEls: Record<string, HTMLElement> = {};
+
+function ensureScreen(tab: Tab): HTMLElement {
+  if (screenEls[tab]) return screenEls[tab];
+  let el: HTMLElement;
+  if (tab === 'laporan') el = buildReportsScreen();
+  else if (tab === 'video') el = buildVideoScreen();
+  else if (tab === 'absensi') el = buildAttendanceScreen();
+  else if (tab === 'checklist') el = buildChecklistScreen();
+  else el = camScreen!.root;
+  screenEls[tab] = el;
+  stage.append(el);
+  return el;
+}
+
+// ---------- bottom nav ----------
+const navItems: { key: Tab; label: string; icon: string }[] = [
+  { key: 'laporan', label: 'Laporan', icon: 'report' },
+  { key: 'video', label: 'Video', icon: 'video' },
+  { key: 'foto', label: 'Foto', icon: 'photo' },
+  { key: 'absensi', label: 'Absensi', icon: 'attendance' },
+  { key: 'checklist', label: 'Daftar Periksa', icon: 'checklist' },
+];
+for (const n of navItems) {
+  const btn = h('button', { class: 'navbtn', 'data-tab': n.key, onclick: () => switchTab(n.key) },
+    h('span', { class: 'navicon' }, icon(n.icon as never, 22)),
+    h('span', { class: 'navlabel' }, n.label)
+  );
+  bottomnav.append(btn);
+}
+
+function switchTab(tab: Tab): void {
+  activeTab = tab;
+  for (const el of Object.values(screenEls)) el.classList.remove('active');
+  const el = ensureScreen(tab);
+  el.classList.add('active');
+  renderTopbar();
+  if (tab === 'foto') {
+    if (!camera.isRunning) void camera.start('environment');
+    camScreen?.refreshOverlay();
+  }
+  if (tab === 'video') void ensureCameraForVideo();
+  bottomnav.querySelectorAll('.navbtn').forEach((b) => {
+    b.classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
+  });
+  if (tab === 'laporan') void refreshReports();
+  if (tab === 'absensi') void refreshAttendance();
+  if (tab === 'checklist') void refreshChecklists();
+  if (tab === 'video') void refreshVideos();
+}
+
+// ---------- topbar ----------
+function renderTopbar(): void {
+  topbar.innerHTML = '';
+  if (activeTab === 'foto') {
+    topbar.append(
+      h('button', { class: 'iconbtn', title: 'Menu', onclick: () => openDrawer() }, icon('menu', 22)),
+      h('div', { class: 'topbar-spacer' }),
+      h('button', { class: 'iconbtn', title: 'Flash / lampu', onclick: () => void toggleFlash() }, icon('flash', 22)),
+      h('button', { class: `iconbtn ${verifyOn ? 'active' : ''}`, title: 'Verifikasi foto', onclick: () => void toggleVerify() }, icon('verify', 22)),
+      h('button', { class: 'iconbtn', title: 'Flip kamera', onclick: () => void flipCamera() }, icon('flip', 22))
+    );
+  } else {
+    const titles: Record<Tab, string> = { laporan: 'Laporan', video: 'Video', foto: 'Foto', absensi: 'Absensi', checklist: 'Daftar Periksa' };
+    topbar.append(
+      h('button', { class: 'iconbtn', title: 'Menu', onclick: () => openDrawer() }, icon('menu', 22)),
+      h('h1', { class: 'topbar-title' }, titles[activeTab]),
+      h('div', { class: 'topbar-spacer' })
+    );
+  }
+}
+
+async function toggleFlash(): Promise<void> {
+  const next = !camera.torchOn;
+  await camera.setTorch(next);
+  toast(next ? 'Flash dinyalakan' : 'Flash dimatikan', 'info');
+}
+
+async function toggleVerify(): Promise<void> {
+  verifyOn = !verifyOn;
+  await store.saveSettings({ verifyPhoto: verifyOn });
+  renderTopbar();
+  camScreen?.refreshOverlay();
+  toast(verifyOn ? 'Verifikasi foto aktif' : 'Verifikasi foto nonaktif', 'info');
+}
+
+async function flipCamera(): Promise<void> {
+  await camera.flip();
+  camScreen?.refreshOverlay();
+}
+
+// ---------- camera screen ----------
+function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } {
+  const root = h('section', { class: 'screen camera-screen', id: 'screen-foto' });
+
+  const viewport = h('div', { class: 'cam-viewport', id: 'camViewport' });
+  const videoHost = h('div', { class: 'cam-videohost' });
+  videoHost.append(camera.video);
+  const overlayCanvas = h('canvas', { class: 'cam-overlay', id: 'camOverlay' }) as HTMLCanvasElement;
+  const gridEl = h('div', { class: 'cam-grid', id: 'camGrid' });
+  const flashEl = h('div', { class: 'cam-flash', id: 'camFlash' });
+  const msgEl = h('div', { class: 'cam-msg', id: 'camMsg' });
+  const side = h('div', { class: 'cam-side' });
+  const zoom1 = h('button', { class: 'chip active', onclick: () => setZoom(1) }, '1.0x');
+  const zoom2 = h('button', { class: 'chip', onclick: () => setZoom(2) }, '2x');
+  const editQuickBtn = h('button', { class: 'sidebtn', title: 'Edit Cepat', onclick: () => openEditQuick() }, icon('edit', 20));
+  const gpsBtn = h('button', { class: 'sidebtn', title: 'Cek lokasi GPS', onclick: () => void refreshGps() }, icon('gps', 20));
+  side.append(zoom1, zoom2, editQuickBtn, gpsBtn);
+
+  const bottom = h('div', { class: 'cam-bottom' });
+  const thumbBtn = h('button', { class: 'thumb-btn', id: 'localThumb', onclick: () => openGallery() });
+  const thumbImg = h('img', { id: 'localThumbImg', alt: 'Foto terakhir' });
+  const thumbLabel = h('span', null, 'Foto Lokal');
+  thumbBtn.append(thumbImg, thumbLabel);
+
+  const shutter = h('button', { class: 'shutter', id: 'shutterBtn', onclick: () => void handleShutter() });
+  const shutterInner = h('span', { class: 'shutter-inner' });
+  shutter.append(shutterInner);
+
+  const tplBtn = h('button', { class: 'tpl-btn', id: 'tplBtn', onclick: () => openTemplatePicker() });
+  const tplMini = h('canvas', { class: 'tpl-mini', id: 'tplMini' }) as HTMLCanvasElement;
+  const tplText = h('span', { class: 'tpl-text' }, h('span', { class: 'tpl-name', id: 'tplName' }, store.template.name), h('small', null, 'Templat'));
+  tplBtn.append(tplMini, tplText);
+
+  bottom.append(thumbBtn, shutter, tplBtn);
+  viewport.append(videoHost, overlayCanvas, gridEl, flashEl, msgEl, side);
+  const countdownEl = h('div', { class: 'countdown', id: 'countdown' });
+  viewport.append(countdownEl);
+  const gpsChip = h('div', { class: 'gps-chip', id: 'gpsChip' }, 'Lokasi: mencari…');
+  viewport.append(gpsChip);
+  root.append(viewport, bottom);
+
+  camera.addEventListener('change', () => { updateCamMsg(); syncMirrorClass(); refreshOverlay(); });
+  geo.addEventListener('change', () => { updateGpsChip(); refreshOverlay(); updateTplMini(); });
+
+  function syncMirrorClass(): void {
+    camera.video.classList.toggle('mirrored', store.settings.mirrorFront && camera.facing === 'user');
+  }
+
+  function updateCamMsg(): void {
+    if (camera.error) {
+      msgEl.textContent = camera.error;
+      msgEl.classList.add('show');
+      if (!camera.isRunning && !msgEl.querySelector('.btn')) {
+        const b = h('button', { class: 'btn primary sm', onclick: () => void camera.startSynthetic().then(() => { msgEl.classList.remove('show'); }) }, 'Gunakan kamera uji');
+        msgEl.append(b);
+      }
+    } else {
+      msgEl.classList.remove('show');
+      msgEl.innerHTML = '';
+    }
+    gridEl.classList.toggle('show', store.settings.grid);
+  }
+
+  function updateGpsChip(): void {
+    const s = geo.snapshot();
+    let text = 'Lokasi: mencari…';
+    if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 46) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
+    else if (s.status === 'error') text = `Lokasi: ${s.error}`;
+    else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
+    gpsChip.textContent = text;
+  }
+
+  function layoutOverlay(): void {
+    const rect = viewport.getBoundingClientRect();
+    const vw = camera.video.videoWidth || 0;
+    const vh = camera.video.videoHeight || 0;
+    const cw = rect.width; const ch = rect.height;
+    if (!vw || !vh) {
+      overlayCanvas.style.left = '0px'; overlayCanvas.style.top = '0px';
+      overlayCanvas.style.width = cw + 'px'; overlayCanvas.style.height = ch + 'px';
+      const dpr = window.devicePixelRatio || 1;
+      overlayCanvas.width = Math.round(cw * dpr); overlayCanvas.height = Math.round(ch * dpr);
+      return;
+    }
+    const vAspect = vw / vh; const cAspect = cw / ch;
+    let rw: number, rh: number, rx: number, ry: number;
+    if (vAspect > cAspect) { rw = cw; rh = cw / vAspect; rx = 0; ry = (ch - rh) / 2; }
+    else { rh = ch; rw = ch * vAspect; rx = (cw - rw) / 2; ry = 0; }
+    overlayCanvas.style.left = rx + 'px'; overlayCanvas.style.top = ry + 'px';
+    overlayCanvas.style.width = rw + 'px'; overlayCanvas.style.height = rh + 'px';
+    const dpr = window.devicePixelRatio || 1;
+    overlayCanvas.width = Math.round(rw * dpr); overlayCanvas.height = Math.round(rh * dpr);
+  }
+
+  function refreshOverlay(): void {
+    layoutOverlay();
+    const ctx = overlayCanvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    const cw = overlayCanvas.width / dpr; const ch = overlayCanvas.height / dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    const tpl = store.template;
+    const now = new Date();
+    const code = `FT-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-PREV`;
+    const g = geo.snapshot();
+    void Promise.all([loadImage(tpl.elements.logo.dataUrl), loadImage(tpl.elements.nameCard.photo)]).then(([logoImg, avatarImg]) => {
+      const od = {
+        time: now, address: g.address, addressIsManual: tpl.elements.address.preferManual,
+        lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
+        compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+        hash: verifyOn ? 'pratinjau' : '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
+      };
+      ctx.clearRect(0, 0, cw, ch);
+      drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification);
+    });
+  }
+
+  setInterval(() => { if (activeTab === 'foto') refreshOverlay(); }, 1000);
+  window.addEventListener('resize', () => { if (activeTab === 'foto') refreshOverlay(); });
+
+  async function updateThumb(): Promise<void> {
+    const photos = await store.listPhotos();
+    if (photos.length) {
+      const blob = await store.getPhotoBlob(photos[0], 'wm');
+      if (blob) thumbImg.src = URL.createObjectURL(blob);
+    } else thumbImg.removeAttribute('src');
+  }
+  store.addEventListener('photos', () => void updateThumb());
+  void updateThumb();
+
+  function updateTplMini(): void {
+    const nameEl = document.getElementById('tplName');
+    if (nameEl) nameEl.textContent = store.template.name;
+    const ctx = tplMini.getContext('2d');
+    if (!ctx) return;
+    tplMini.width = 48; tplMini.height = 32;
+    ctx.fillStyle = '#1f2937'; ctx.fillRect(0, 0, 48, 32);
+    const g = geo.snapshot();
+    if (g.mapImage) ctx.drawImage(g.mapImage, 0, 0, 48, 32);
+    else { ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.font = '10px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('peta', 24, 18); }
+  }
+  store.addEventListener('template', () => { updateTplMini(); refreshOverlay(); });
+  geo.addEventListener('change', () => updateTplMini());
+  updateTplMini();
+
+  async function handleShutter(): Promise<void> {
+    const timer = store.settings.timer;
+    const countdown = document.getElementById('countdown') as HTMLElement;
+    if (timer > 0) {
+      for (let i = timer; i > 0; i--) {
+        countdown.textContent = String(i);
+        countdown.classList.add('show');
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      countdown.classList.remove('show');
+    }
+    const flashEl = document.getElementById('camFlash') as HTMLElement;
+    flashEl.classList.remove('flash'); void flashEl.offsetWidth; flashEl.classList.add('flash');
+    if (store.settings.shutterSound) camera.playShutter();
+    try {
+      const res = await capturePhoto({ kind: 'foto', note: store.settings.pendingNote });
+      toast(`Foto tersimpan: ${res.record.code}`, 'ok');
+      void updateThumb();
+    } catch (e) {
+      toast(`Gagal menyimpan foto: ${(e as Error).message}`, 'warn');
+    }
+  }
+
+  function setZoom(z: number): void {
+    void camera.setZoom(z);
+    zoom1.classList.toggle('active', z === 1);
+    zoom2.classList.toggle('active', z === 2);
+  }
+
+  function openEditQuick(): void { openEditQuickSheet(); }
+  function openTemplatePicker(): void { openTemplatePickerSheet(); }
+
+  // initial
+  updateCamMsg();
+  updateGpsChip();
+  syncMirrorClass();
+
+  return { root, refreshOverlay };
+}
+
+// ---------- reports screen ----------
+function buildReportsScreen(): HTMLElement {
+  const root = h('section', { class: 'screen', id: 'screen-laporan' });
+  const toolbar = h('div', { class: 'toolbar' });
+  const exportJson = h('button', { class: 'btn ghost sm', onclick: () => void (async () => { const m = await import('./modules/exporter'); await m.downloadJSON(); })() }, 'Backup JSON');
+  const exportCsv = h('button', { class: 'btn ghost sm', onclick: () => void exportReportCSV() }, 'Ekspor CSV');
+  const exportHtml = h('button', { class: 'btn ghost sm', onclick: () => void exportReportHTML() }, 'Cetak HTML');
+  const exportZip = h('button', { class: 'btn ghost sm', onclick: () => void (async () => { const m = await import('./modules/exporter'); await m.downloadZIP(); })() }, 'Backup ZIP');
+  toolbar.append(exportJson, exportCsv, exportHtml, exportZip);
+  const stats = h('div', { class: 'stats', id: 'reportStats' });
+  const list = h('div', { class: 'report-list', id: 'reportList' });
+  root.append(toolbar, stats, list);
+  return root;
+}
+
+async function refreshReports(): Promise<void> {
+  const list = document.getElementById('reportList');
+  const stats = document.getElementById('reportStats');
+  if (!list || !stats) return;
+  list.innerHTML = '';
+  const photos = await store.listPhotos();
+  stats.textContent = `${photos.length} foto · ${new Set(photos.map((p) => p.sessionId)).size} sesi`;
+  if (photos.length === 0) { list.append(h('div', { class: 'empty' }, 'Belum ada foto. Ambil foto dari tab Foto.')); return; }
+  const { groupPhotos } = await import('./modules/exporter');
+  const groups = groupPhotos(photos);
+  for (const g of groups) {
+    const sec = h('section', { class: 'report-group' });
+    sec.append(h('h2', null, g.dateLabel));
+    for (const loc of g.locations) {
+      const locEl = h('div', { class: 'report-loc' });
+      locEl.append(h('h3', null, loc.label));
+      const grid = h('div', { class: 'photo-grid' });
+      for (const p of loc.photos) {
+        const card = h('div', { class: 'photo-card' });
+        const img = h('img', { src: p.thumb, alt: p.code }) as HTMLImageElement;
+        const meta = h('div', { class: 'photo-meta' },
+          h('strong', null, p.code),
+          h('div', { class: 'muted' }, new Date(p.createdAt).toLocaleTimeString('id-ID', { hour12: false })),
+          h('div', { class: 'muted small' }, p.address || '—'),
+          p.note ? h('div', { class: 'note' }, p.note) : null
+        );
+        const actions = h('div', { class: 'card-actions' });
+        const viewBtn = h('button', { class: 'iconbtn sm', title: 'Lihat', onclick: () => openPhotoViewer(p) }, icon('photo', 16));
+        const noteBtn = h('button', { class: 'iconbtn sm', title: 'Catatan', onclick: () => void editPhotoNote(p) }, icon('edit', 16));
+        const delBtn = h('button', { class: 'iconbtn sm danger', title: 'Hapus', onclick: () => void deletePhotoConfirm(p) }, icon('trash', 16));
+        actions.append(viewBtn, noteBtn, delBtn);
+        card.append(img, meta, actions);
+        grid.append(card);
+      }
+      locEl.append(grid);
+      sec.append(locEl);
+    }
+    list.append(sec);
+  }
+}
+
+async function exportReportCSV(): Promise<void> {
+  const photos = await store.listPhotos();
+  const m = await import('./modules/exporter');
+  const csv = m.photosToCSV(photos);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  downloadBlob(blob, `fototime-laporan-${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+async function exportReportHTML(): Promise<void> {
+  const photos = await store.listPhotos();
+  const m = await import('./modules/exporter');
+  m.downloadHTMLReport(photos);
+}
+
+async function editPhotoNote(p: import('./types').PhotoRecord): Promise<void> {
+  const v = await promptDialog('Catatan foto', 'Catatan singkat', p.note, 'Tulis catatan...');
+  if (v === null) return;
+  const photos = await store.listPhotos();
+  const rec = photos.find((x) => x.id === p.id);
+  if (!rec) return;
+  rec.note = v;
+  const wm = await store.getPhotoBlob(rec, 'wm');
+  const orig = await store.getPhotoBlob(rec, 'orig');
+  await store.savePhoto(rec, wm!, orig);
+  await refreshReports();
+  toast('Catatan disimpan', 'ok');
+}
+
+async function deletePhotoConfirm(p: import('./types').PhotoRecord): Promise<void> {
+  const ok = await confirmDialog({ title: 'Hapus foto?', message: `Hapus ${p.code}? File lokal akan dihapus permanen.`, danger: true, confirmText: 'Hapus' });
+  if (!ok) return;
+  await store.deletePhoto(p.id);
+  await refreshReports();
+  toast('Foto dihapus', 'ok');
+}
+
+// ---------- video screen ----------
+let videoRecorder: import('./modules/camera').VideoRecorder | null = null;
+let recording = false;
+let recordingStart = 0;
+let recTimer: number | null = null;
+
+function buildVideoScreen(): HTMLElement {
+  const root = h('section', { class: 'screen', id: 'screen-video' });
+  const previewWrap = h('div', { class: 'video-preview-wrap' });
+  const v = h('video', { class: 'video-preview', autoplay: true, playsinline: true, muted: true }) as HTMLVideoElement;
+  previewWrap.append(v);
+  const controls = h('div', { class: 'video-controls' });
+  const recBtn = h('button', { class: 'rec-btn', id: 'recBtn', onclick: () => void toggleRecording() }, icon('play', 22), ' Mulai Rekam');
+  const overlayToggle = h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: 'videoOverlayToggle', checked: true }), ' Tanam watermark');
+  const status = h('div', { class: 'muted', id: 'recStatus' }, 'Siap merekam');
+  controls.append(recBtn, overlayToggle, status);
+  const list = h('div', { class: 'video-list', id: 'videoList' });
+  root.append(previewWrap, controls, h('h3', { class: 'section-title' }, 'Riwayat Video'), list);
+  (root as HTMLElement & { _video: HTMLVideoElement })._video = v;
+  return root;
+}
+
+async function ensureCameraForVideo(): Promise<void> {
+  const root = screenEls['video'] as (HTMLElement & { _video?: HTMLVideoElement }) | undefined;
+  if (!root?._video) return;
+  if (!camera.isRunning) await camera.start('environment');
+  root._video.srcObject = camera.stream;
+  try { await root._video.play(); } catch { /* */ }
+}
+
+async function toggleRecording(): Promise<void> {
+  const btn = document.getElementById('recBtn') as HTMLButtonElement;
+  const status = document.getElementById('recStatus') as HTMLElement;
+  const overlayToggle = document.getElementById('videoOverlayToggle') as HTMLInputElement;
+  const root = screenEls['video'] as (HTMLElement & { _video?: HTMLVideoElement }) | undefined;
+  const v = root?._video;
+  if (!v) return;
+  if (!recording) {
+    if (!camera.isRunning) await camera.start('environment');
+    v.srcObject = camera.stream;
+    try { await v.play(); } catch { /* */ }
+    const dims = { w: v.videoWidth || 1280, h: v.videoHeight || 720 };
+    const { VideoRecorder } = await import('./modules/camera');
+    videoRecorder = new VideoRecorder();
+    const hasOverlay = overlayToggle.checked;
+    const tpl = store.template;
+    const logoImg = await loadImage(tpl.elements.logo.dataUrl);
+    const avatarImg = await loadImage(tpl.elements.nameCard.photo);
+    await videoRecorder.start(v, camera.stream, {
+      width: dims.w, height: dims.h, fps: 30,
+      getFrame: () => {
+        const now = new Date();
+        const g = geo.snapshot();
+        return {
+          filter: cameraFilterCss(store.settings.filter),
+          mirror: store.settings.mirrorFront && camera.facing === 'user',
+          zoom: camera.zoom,
+          overlay: hasOverlay ? (ctx, w, h) => {
+            const code = `FT-${now.getTime()}`;
+            const od = {
+              time: now, address: g.address, addressIsManual: tpl.elements.address.preferManual,
+              lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
+              compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+              hash: '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
+            };
+            drawOverlay(ctx, w, h, tpl, od, false);
+          } : null,
+        };
+      },
+    });
+    recording = true;
+    recordingStart = Date.now();
+    btn.innerHTML = ''; btn.append(icon('stop', 22)); btn.append(document.createTextNode(' Hentikan'));
+    btn.classList.add('recording');
+    status.textContent = 'Merekam…';
+    recTimer = window.setInterval(() => {
+      const s = Math.floor((Date.now() - recordingStart) / 1000);
+      status.textContent = `Merekam… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }, 500);
+  } else {
+    if (!videoRecorder) return;
+    try {
+      const res = await videoRecorder.stop();
+      recording = false;
+      if (recTimer) { clearInterval(recTimer); recTimer = null; }
+      btn.innerHTML = ''; btn.append(icon('play', 22)); btn.append(document.createTextNode(' Mulai Rekam'));
+      btn.classList.remove('recording');
+      status.textContent = 'Menyimpan…';
+      const code = `FTV-${new Date().toISOString().replace(/[:.]/g, '').slice(0, 15)}`;
+      const thumb = await makeVideoThumb(res.blob);
+      const rec = {
+        id: `vd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        code, createdAt: Date.now(), durationMs: res.durationMs, size: res.blob.size,
+        mime: res.mime, width: res.width, height: res.height, hasOverlay: overlayToggle.checked,
+        thumb, sessionId: store.settings.sessionId,
+      };
+      await store.saveVideo(rec, res.blob, thumb);
+      status.textContent = 'Tersimpan';
+      toast(`Video tersimpan: ${code}`, 'ok');
+      await refreshVideos();
+    } catch (e) {
+      toast(`Gagal menyimpan video: ${(e as Error).message}`, 'warn');
+      status.textContent = 'Gagal';
+    }
+  }
+}
+
+async function makeVideoThumb(blob: Blob): Promise<string> {
+  try {
+    const v = document.createElement('video');
+    v.src = URL.createObjectURL(blob);
+    v.muted = true;
+    await new Promise<void>((resolve) => { v.onloadeddata = () => resolve(); v.onerror = () => resolve(); });
+    const c = document.createElement('canvas');
+    c.width = 240; c.height = 135;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(v.src);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch { return ''; }
+}
+
+async function refreshVideos(): Promise<void> {
+  const list = document.getElementById('videoList');
+  if (!list) return;
+  list.innerHTML = '';
+  const vids = await store.listVideos();
+  if (vids.length === 0) { list.append(h('div', { class: 'empty' }, 'Belum ada video.')); return; }
+  for (const v of vids) {
+    const card = h('div', { class: 'video-card' });
+    const img = h('img', { src: v.thumb, alt: v.code }) as HTMLImageElement;
+    const meta = h('div', { class: 'photo-meta' },
+      h('strong', null, v.code),
+      h('div', { class: 'muted' }, new Date(v.createdAt).toLocaleString('id-ID')),
+      h('div', { class: 'muted small' }, `${Math.round(v.durationMs / 1000)}s · ${formatBytes(v.size)}${v.hasOverlay ? ' · watermark' : ''}`)
+    );
+    const actions = h('div', { class: 'card-actions' });
+    const playBtn = h('button', { class: 'iconbtn sm', title: 'Putar', onclick: () => void playVideo(v) }, icon('play', 16));
+    const dlBtn = h('button', { class: 'iconbtn sm', title: 'Unduh', onclick: () => void downloadVideo(v) }, icon('download', 16));
+    const delBtn = h('button', { class: 'iconbtn sm danger', title: 'Hapus', onclick: () => void deleteVideoConfirm(v) }, icon('trash', 16));
+    actions.append(playBtn, dlBtn, delBtn);
+    card.append(img, meta, actions);
+    list.append(card);
+  }
+}
+
+async function playVideo(v: import('./types').VideoRecord): Promise<void> {
+  const blob = await store.getVideoBlob(v);
+  if (!blob) { toast('File video tidak ditemukan', 'warn'); return; }
+  const url = URL.createObjectURL(blob);
+  const w = window.open('', '_blank');
+  if (w) w.document.write(`<video src="${url}" controls autoplay style="max-width:100%;max-height:100vh"></video>`);
+  else { const a = h('a', { href: url, download: `${v.code}.webm` }); document.body.append(a); a.click(); a.remove(); }
+}
+
+async function downloadVideo(v: import('./types').VideoRecord): Promise<void> {
+  const blob = await store.getVideoBlob(v);
+  if (!blob) { toast('File tidak ditemukan', 'warn'); return; }
+  downloadBlob(blob, `${v.code}.webm`);
+}
+
+async function deleteVideoConfirm(v: import('./types').VideoRecord): Promise<void> {
+  const ok = await confirmDialog({ title: 'Hapus video?', message: `Hapus ${v.code}?`, danger: true, confirmText: 'Hapus' });
+  if (!ok) return;
+  await store.deleteVideo(v.id);
+  await refreshVideos();
+  toast('Video dihapus', 'ok');
+}
+
+// ---------- attendance screen ----------
+function buildAttendanceScreen(): HTMLElement {
+  const root = h('section', { class: 'screen', id: 'screen-absensi' });
+  const info = h('div', { class: 'att-info', id: 'attInfo' });
+  const actions = h('div', { class: 'att-actions' });
+  const inBtn = h('button', { class: 'btn primary', onclick: () => void doAttendance('in') }, icon('attendance', 18), ' Check-in');
+  const outBtn = h('button', { class: 'btn ghost', onclick: () => void doAttendance('out') }, icon('back', 18), ' Check-out');
+  actions.append(inBtn, outBtn);
+  const list = h('div', { class: 'att-list', id: 'attList' });
+  root.append(info, actions, h('h3', { class: 'section-title' }, 'Riwayat Absensi'), list);
+  return root;
+}
+
+async function refreshAttendance(): Promise<void> {
+  const list = document.getElementById('attList');
+  const info = document.getElementById('attInfo');
+  if (!list || !info) return;
+  const g = geo.snapshot();
+  info.textContent = g.lat !== null ? `Lokasi saat ini: ${g.address || g.lat.toFixed(5) + ', ' + g.lon?.toFixed(5)} (±${Math.round(g.accuracy ?? 0)} m)` : 'Lokasi belum tersedia. Tekan cek lokasi.';
+  list.innerHTML = '';
+  const recs = await store.listAttendance();
+  if (recs.length === 0) { list.append(h('div', { class: 'empty' }, 'Belum ada absensi.')); return; }
+  for (const r of recs) {
+    const card = h('div', { class: 'att-card' });
+    const photos = await store.listPhotos();
+    const p = photos.find((x) => x.id === r.photoId);
+    if (p) {
+      const b = await store.getPhotoBlob(p, 'wm');
+      if (b) card.append(h('img', { src: URL.createObjectURL(b), alt: r.id, class: 'att-thumb' }));
+    }
+    const meta = h('div', { class: 'photo-meta' },
+      h('strong', null, r.type === 'in' ? 'Check-in' : 'Check-out'),
+      h('div', { class: 'muted' }, new Date(r.createdAt).toLocaleString('id-ID')),
+      h('div', { class: 'muted small' }, r.address || '—'),
+      r.note ? h('div', { class: 'note' }, r.note) : null
+    );
+    const del = h('button', { class: 'iconbtn sm danger', title: 'Hapus', onclick: () => void deleteAttConfirm(r) }, icon('trash', 16));
+    card.append(meta, del);
+    list.append(card);
+  }
+}
+
+async function doAttendance(type: 'in' | 'out'): Promise<void> {
+  try {
+    if (!camera.isRunning) await camera.start('environment');
+    await new Promise((r) => setTimeout(r, 300));
+    const res = await capturePhoto({ kind: 'absensi', tagOverride: `ABSENSI · ${type === 'in' ? 'CHECK-IN' : 'CHECK-OUT'}`, note: `${type === 'in' ? 'Check-in' : 'Check-out'} ${new Date().toLocaleString('id-ID')}` });
+    const rec = {
+      id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type, createdAt: Date.now(),
+      lat: res.record.lat, lon: res.record.lon, accuracy: res.record.accuracy,
+      address: res.record.address, photoId: res.record.id, note: res.record.note,
+    };
+    await store.addAttendance(rec);
+    toast(`${type === 'in' ? 'Check-in' : 'Check-out'} tersimpan`, 'ok');
+    await refreshAttendance();
+  } catch (e) {
+    toast(`Gagal absensi: ${(e as Error).message}`, 'warn');
+  }
+}
+
+async function deleteAttConfirm(r: import('./types').AttendanceRecord): Promise<void> {
+  const ok = await confirmDialog({ title: 'Hapus absensi?', message: 'Hapus catatan ini?', danger: true, confirmText: 'Hapus' });
+  if (!ok) return;
+  await store.deleteAttendance(r.id);
+  await refreshAttendance();
+}
+
+// ---------- checklist screen ----------
+function buildChecklistScreen(): HTMLElement {
+  const root = h('section', { class: 'screen', id: 'screen-checklist' });
+  const toolbar = h('div', { class: 'toolbar' });
+  const addBtn = h('button', { class: 'btn primary sm', onclick: () => void createChecklist() }, icon('plus', 16), ' Daftar baru');
+  toolbar.append(addBtn);
+  const list = h('div', { class: 'checklist-list', id: 'checklistList' });
+  root.append(toolbar, list);
+  return root;
+}
+
+async function refreshChecklists(): Promise<void> {
+  const list = document.getElementById('checklistList');
+  if (!list) return;
+  list.innerHTML = '';
+  const recs = await store.listChecklists();
+  if (recs.length === 0) { list.append(h('div', { class: 'empty' }, 'Belum ada daftar periksa.')); return; }
+  for (const c of recs) {
+    const card = h('div', { class: 'check-card' });
+    const title = h('div', { class: 'check-title' }, h('strong', null, c.title), h('span', { class: 'muted small' }, new Date(c.updatedAt).toLocaleString('id-ID')));
+    const items = h('div', { class: 'check-items' });
+    for (const it of c.items) {
+      const row = h('label', { class: 'check-row' });
+      const cb = h('input', { type: 'checkbox', checked: it.done, onchange: (e: Event) => void toggleCheckItem(c, it.id, (e.target as HTMLInputElement).checked) });
+      const lbl = h('span', { class: it.done ? 'done' : '' }, it.label);
+      row.append(cb, lbl);
+      if (it.note) row.append(h('span', { class: 'muted small' }, ` — ${it.note}`));
+      items.append(row);
+    }
+    const foot = h('div', { class: 'check-foot' },
+      h('span', { class: 'muted small' }, `${c.items.filter((i) => i.done).length}/${c.items.length}`),
+      h('button', { class: 'iconbtn sm danger', title: 'Hapus', onclick: () => void deleteCheckConfirm(c) }, icon('trash', 16))
+    );
+    card.append(title, items, foot);
+    list.append(card);
+  }
+}
+
+async function createChecklist(): Promise<void> {
+  const title = await promptDialog('Daftar periksa baru', 'Judul', '', 'Mis. Inspeksi Lokasi');
+  if (!title) return;
+  const itemsRaw = await promptDialog('Item pemeriksaan', 'Item (pisahkan dengan koma)', '', 'Kebersihan, Dokumentasi, Keselamatan');
+  const items = (itemsRaw ?? '').split(',').map((s) => s.trim()).filter(Boolean).map((label, i) => ({ id: `it_${i}`, label, done: false, note: '' }));
+  const rec = { id: `cl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, title, createdAt: Date.now(), updatedAt: Date.now(), sessionId: store.settings.sessionId, items };
+  await store.addChecklist(rec);
+  await refreshChecklists();
+  toast('Daftar periksa dibuat', 'ok');
+}
+
+async function toggleCheckItem(c: import('./types').ChecklistRecord, itemId: string, done: boolean): Promise<void> {
+  const it = c.items.find((x) => x.id === itemId);
+  if (it) it.done = done;
+  await store.updateChecklist(c);
+  await refreshChecklists();
+}
+
+async function deleteCheckConfirm(c: import('./types').ChecklistRecord): Promise<void> {
+  const ok = await confirmDialog({ title: 'Hapus daftar?', message: `Hapus "${c.title}"?`, danger: true, confirmText: 'Hapus' });
+  if (!ok) return;
+  await store.deleteChecklist(c.id);
+  await refreshChecklists();
+}
+
+// ---------- drawer ----------
+function openDrawer(): void {
+  const overlay = h('div', { class: 'drawer-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const drawer = h('aside', { class: 'drawer' });
+  const head = h('div', { class: 'drawer-head' }, h('h2', null, 'FotoTime'), h('button', { class: 'iconbtn', onclick: () => overlay.remove() }, icon('close', 20)));
+  drawer.append(head);
+  const body = h('div', { class: 'drawer-body' });
+
+  body.append(sectionTitle('Kamera'));
+  body.append(rowSelect('Rasio foto', 'ratio', [['3:4', '3:4 (Potret)'], ['4:3', '4:3 (Lanskap)'], ['1:1', '1:1'], ['9:16', '9:16'], ['16:9', '16:9']]));
+  body.append(rowSelect('Timer', 'timer', [['0', 'Nonaktif'], ['3', '3 detik'], ['5', '5 detik'], ['10', '10 detik']]));
+  body.append(rowSelect('Filter', 'filter', [['none', 'Normal'], ['cerah', 'Cerah'], ['kontras', 'Kontras'], ['hangat', 'Hangat'], ['dingin', 'Dingin'], ['kecantikan', 'Kecantikan']]));
+  body.append(rowSelect('Resolusi', 'resolution', [['standar', 'Standar'], ['tinggi', 'Tinggi']]));
+  body.append(rowSwitch('Mode Cermin (kamera depan)', 'mirrorFront'));
+  body.append(rowSwitch('Garis Kisi', 'grid'));
+  body.append(rowSwitch('Suara Kamera', 'shutterSound'));
+  body.append(rowSelect('Orientasi Template', 'templateOrientation', [['auto', 'Otomatis'], ['portrait', 'Potret'], ['landscape', 'Lanskap']]));
+
+  body.append(sectionTitle('Penyimpanan & Verifikasi'));
+  body.append(rowSwitch('Simpan Foto Asli Otomatis', 'saveOriginal'));
+  body.append(rowSwitch('Tampilkan Stempel Verifikasi', 'showVerification'));
+
+  body.append(sectionTitle('Data Lokal'));
+  const backupJson = h('button', { class: 'btn ghost full', onclick: () => void (async () => { const m = await import('./modules/exporter'); await m.downloadJSON(); })() }, 'Backup JSON');
+  const backupZip = h('button', { class: 'btn ghost full', onclick: () => void (async () => { const m = await import('./modules/exporter'); await m.downloadZIP(); })() }, 'Backup ZIP (.zip)');
+  const restoreInput = h('input', { type: 'file', accept: '.json,.zip', style: { display: 'none' }, onchange: (e: Event) => void handleRestore(e) }) as HTMLInputElement;
+  const restoreBtn = h('button', { class: 'btn ghost full', onclick: () => restoreInput.click() }, 'Pulihkan dari file');
+  const resetBtn = h('button', { class: 'btn danger full', onclick: () => void handleReset() }, 'Reset semua data');
+  body.append(backupJson, backupZip, restoreBtn, restoreInput, resetBtn);
+
+  body.append(sectionTitle('Tentang'));
+  const est = h('div', { class: 'muted small', id: 'storageEst' }, 'Menghitung penyimpanan…');
+  body.append(est, h('p', { class: 'muted small' }, 'Tanpa akun, iklan, langganan, atau cloud. Semua data tersimpan di perangkat ini.'));
+  void store.storageEstimate().then((e) => { est.textContent = `Penyimpanan: ${formatBytes(e.usage)} / ${formatBytes(e.quota)}`; });
+
+  drawer.append(body);
+  overlay.append(drawer);
+  document.body.append(overlay);
+}
+
+function sectionTitle(t: string): HTMLElement { return h('h3', { class: 'drawer-section' }, t); }
+
+function rowSelect(label: string, key: string, options: [string, string][]): HTMLElement {
+  const sel = h('select', { class: 'select', onchange: (e: Event) => { void handleSettingChange(key, (e.target as HTMLSelectElement).value); } });
+  for (const [v, l] of options) {
+    const opt = h('option', { value: v }, l) as HTMLOptionElement;
+    if (String((store.settings as unknown as Record<string, unknown>)[key]) === v) opt.selected = true;
+    sel.append(opt);
+  }
+  return h('div', { class: 'setting-row' }, h('span', null, label), sel);
+}
+
+function rowSwitch(label: string, key: string): HTMLElement {
+  const cb = h('input', { type: 'checkbox', checked: Boolean((store.settings as unknown as Record<string, unknown>)[key]), onchange: (e: Event) => { void handleSettingChange(key, (e.target as HTMLInputElement).checked); } }) as HTMLInputElement;
+  return h('label', { class: 'setting-row switch-row' }, h('span', null, label), cb);
+}
+
+async function handleSettingChange(key: string, value: unknown): Promise<void> {
+  const patch: Record<string, unknown> = {};
+  if (key === 'timer') patch.timer = Number(value); else patch[key] = value;
+  await store.saveSettings(patch as never);
+  if (key === 'grid' || key === 'filter' || key === 'ratio' || key === 'resolution' || key === 'mirrorFront') camScreen?.refreshOverlay();
+  toast('Pengaturan disimpan', 'ok');
+}
+
+async function handleRestore(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const ok = await confirmDialog({ title: 'Pulihkan data?', message: `Pulihkan dari "${file.name}"? Data saat ini akan ditimpa.`, danger: true, confirmText: 'Pulihkan' });
+  if (!ok) { input.value = ''; return; }
+  const res = await store.restoreFromFile(file);
+  toast(res.message, res.ok ? 'ok' : 'warn');
+  input.value = '';
+  if (res.ok) location.reload();
+}
+
+async function handleReset(): Promise<void> {
+  const ok = await confirmDialog({ title: 'Reset semua data?', message: 'Semua foto, video, absensi, checklist, template, dan pengaturan akan dihapus permanen. Lanjutkan?', danger: true, confirmText: 'Ya, hapus semua' });
+  if (!ok) return;
+  await store.resetAll();
+  toast('Data direset', 'ok');
+  location.reload();
+}
+
+async function refreshGps(): Promise<void> {
+  geo.refresh();
+  toast('Memperbarui lokasi GPS…', 'info');
+}
+
+// ---------- edit quick ----------
+function openEditQuickSheet(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Edit Cepat'));
+  const tpl = store.template;
+
+  const togStyled = makeToggle('Teks Bergaya', tpl.elements.styledText.enabled, (v) => { tpl.elements.styledText.enabled = v; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); });
+  const togTag = makeToggle('Tag / Kode', tpl.elements.tag.enabled, (v) => { tpl.elements.tag.enabled = v; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); });
+  sheet.append(togStyled, togTag);
+
+  const noteInput = h('textarea', { class: 'input', rows: 2, placeholder: 'Catatan singkat untuk foto berikutnya…' }) as HTMLTextAreaElement;
+  noteInput.value = store.settings.pendingNote;
+  noteInput.addEventListener('input', () => void store.saveSettings({ pendingNote: noteInput.value }));
+  sheet.append(h('label', { class: 'field' }, h('span', null, 'Catatan'), noteInput));
+
+  sheet.append(h('div', { class: 'field' }, h('span', null, 'Warna aksen')));
+  const colors = ['#fbbf24', '#0f766e', '#3b82f6', '#ef4444', '#a855f7', '#f97316'];
+  const swatchRow = h('div', { class: 'swatch-row' });
+  for (const c of colors) {
+    const sw = h('button', { class: 'swatch', style: { background: c }, onclick: () => { tpl.accent = c; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); updateSwatch(); } });
+    swatchRow.append(sw);
+  }
+  const custom = h('input', { type: 'color', value: tpl.accent, oninput: (e: Event) => { tpl.accent = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+  swatchRow.append(custom);
+  sheet.append(swatchRow);
+  function updateSwatch(): void {
+    swatchRow.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', (s as HTMLElement).style.background === tpl.accent));
+  }
+  updateSwatch();
+
+  const btnRow = h('div', { class: 'btn-row' });
+  const doneBtn = h('button', { class: 'btn primary', onclick: () => overlay.remove() }, 'Selesai');
+  const tplBtn = h('button', { class: 'btn ghost', onclick: () => { overlay.remove(); openEditTemplateSheet(); } }, 'Edit template');
+  btnRow.append(doneBtn, tplBtn);
+  sheet.append(btnRow);
+
+  overlay.append(sheet);
+  document.body.append(overlay);
+}
+
+function makeToggle(label: string, initial: boolean, onChange: (v: boolean) => void): HTMLElement {
+  const cb = h('input', { type: 'checkbox', checked: initial, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }) as HTMLInputElement;
+  return h('label', { class: 'setting-row switch-row' }, h('span', null, label), cb);
+}
+
+// ---------- edit template ----------
+function openEditTemplateSheet(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet tall' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Edit Template'));
+
+  const tpl = store.template;
+
+  const presetRow = h('div', { class: 'preset-row' });
+  const presetSel = h('select', { class: 'select' }) as HTMLSelectElement;
+  const refreshPresets = () => {
+    presetSel.innerHTML = '';
+    presetSel.append(h('option', { value: '' }, '— Pilih preset —'));
+    for (const p of store.presets) presetSel.append(h('option', { value: p.name }, p.name));
+  };
+  refreshPresets();
+  presetSel.addEventListener('change', () => { if (presetSel.value) void store.applyPreset(presetSel.value).then(() => { camScreen?.refreshOverlay(); rebuild(); }); });
+  const savePresetBtn = h('button', { class: 'btn ghost sm', onclick: async () => {
+    const name = await promptDialog('Simpan preset', 'Nama preset', tpl.name, 'Nama preset');
+    if (!name) return;
+    await store.savePreset(name);
+    refreshPresets();
+    toast('Preset disimpan', 'ok');
+  } }, 'Simpan preset');
+  const delPresetBtn = h('button', { class: 'btn ghost sm danger', onclick: async () => {
+    if (!presetSel.value) return;
+    await store.deletePreset(presetSel.value);
+    refreshPresets();
+    toast('Preset dihapus', 'ok');
+  } }, 'Hapus');
+  const exportBtn = h('button', { class: 'btn ghost sm', onclick: () => {
+    const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `fototime-template-${tpl.name}.json`);
+  } }, 'Ekspor JSON');
+  const importInput = h('input', { type: 'file', accept: 'application/json', style: { display: 'none' }, onchange: async (e: Event) => {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      store.template = { ...store.template, ...data, elements: { ...store.template.elements, ...data.elements } };
+      await store.saveTemplate();
+      rebuild();
+      toast('Template diimpor', 'ok');
+    } catch { toast('Gagal impor template', 'warn'); }
+  } }) as HTMLInputElement;
+  const importBtn = h('button', { class: 'btn ghost sm', onclick: () => importInput.click() }, 'Impor JSON');
+  presetRow.append(presetSel, savePresetBtn, delPresetBtn, exportBtn, importBtn, importInput);
+  sheet.append(presetRow);
+
+  sheet.append(h('div', { class: 'field' }, h('span', null, 'Warna aksen')));
+  const swatchRow = h('div', { class: 'swatch-row' });
+  const colors = ['#fbbf24', '#0f766e', '#3b82f6', '#ef4444', '#a855f7', '#f97316', '#22d3ee', '#f472b6'];
+  for (const c of colors) {
+    const sw = h('button', { class: 'swatch', style: { background: c }, onclick: () => { tpl.accent = c; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); updateSwatch(); } });
+    swatchRow.append(sw);
+  }
+  const custom = h('input', { type: 'color', value: tpl.accent, oninput: (e: Event) => { tpl.accent = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); updateSwatch(); } }) as HTMLInputElement;
+  swatchRow.append(custom);
+  sheet.append(swatchRow);
+  function updateSwatch(): void {
+    swatchRow.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', (s as HTMLElement).style.background === tpl.accent));
+  }
+  updateSwatch();
+
+  const nameInput = h('input', { class: 'input', value: tpl.name, oninput: (e: Event) => { tpl.name = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); } }) as HTMLInputElement;
+  sheet.append(h('label', { class: 'field' }, h('span', null, 'Nama template'), nameInput));
+
+  const els = h('div', { class: 'template-elements' });
+  sheet.append(els);
+
+  function rebuild(): void {
+    els.innerHTML = '';
+    const E = tpl.elements;
+    const item = (key: string, label: string, fields: HTMLElement | HTMLElement[] | null) => {
+      const row = h('div', { class: 'tpl-element' });
+      const head = h('div', { class: 'tpl-element-head' });
+      const cb = h('input', { type: 'checkbox', checked: (E as Record<string, { enabled: boolean }>)[key].enabled, onchange: (e: Event) => {
+        (E as Record<string, { enabled: boolean }>)[key].enabled = (e.target as HTMLInputElement).checked;
+        void store.saveTemplate(tpl); camScreen?.refreshOverlay();
+      } }) as HTMLInputElement;
+      head.append(cb, h('strong', null, label));
+      row.append(head);
+      if (fields) {
+        const arr = Array.isArray(fields) ? fields : [fields];
+        const body = h('div', { class: 'tpl-element-body' });
+        for (const f of arr) body.append(f);
+        row.append(body);
+      }
+      els.append(row);
+    };
+
+    const logoFields: HTMLElement[] = [];
+    const logoPreview = h('img', { class: 'thumb-sm', src: E.logo.dataUrl || '' }) as HTMLImageElement;
+    const logoUpload = h('input', { type: 'file', accept: 'image/*', onchange: (e: Event) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => { E.logo.dataUrl = String(reader.result); logoPreview.src = E.logo.dataUrl; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); };
+      reader.readAsDataURL(f);
+    } });
+    const logoRemove = h('button', { class: 'btn ghost sm', onclick: () => { E.logo.dataUrl = null; logoPreview.src = ''; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }, 'Hapus logo');
+    logoFields.push(h('div', { class: 'field-row' }, logoPreview, logoUpload, logoRemove));
+    item('logo', 'Logo', logoFields);
+
+    const namePhoto = h('img', { class: 'thumb-sm', src: E.nameCard.photo || '' }) as HTMLImageElement;
+    const nameUpload = h('input', { type: 'file', accept: 'image/*', onchange: (e: Event) => {
+      const f = (e.target as HTMLInputElement).files?.[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => { E.nameCard.photo = String(reader.result); namePhoto.src = E.nameCard.photo; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); };
+      reader.readAsDataURL(f);
+    } });
+    const nameInput2 = h('input', { class: 'input', value: E.nameCard.name, oninput: (e: Event) => { E.nameCard.name = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    const roleInput = h('input', { class: 'input', value: E.nameCard.role, oninput: (e: Event) => { E.nameCard.role = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    item('nameCard', 'Kartu Nama / Profil', [
+      h('div', { class: 'field-row' }, namePhoto, nameUpload),
+      h('label', { class: 'field' }, h('span', null, 'Nama'), nameInput2),
+      h('label', { class: 'field' }, h('span', null, 'Peran / keterangan'), roleInput),
+    ]);
+
+    const titleInput = h('input', { class: 'input', value: E.styledText.title, oninput: (e: Event) => { E.styledText.title = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    const subInput = h('input', { class: 'input', value: E.styledText.subtitle, oninput: (e: Event) => { E.styledText.subtitle = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    item('styledText', 'Teks Bergaya', [
+      h('label', { class: 'field' }, h('span', null, 'Judul / instansi utama'), titleInput),
+      h('label', { class: 'field' }, h('span', null, 'Subjudul'), subInput),
+    ]);
+
+    const tagInput = h('input', { class: 'input', value: E.tag.text, oninput: (e: Event) => { E.tag.text = (e.target as HTMLInputElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    item('tag', 'Tag / Kode instansi', [h('label', { class: 'field' }, h('span', null, 'Teks tag'), tagInput)]);
+
+    item('time', 'Waktu', null);
+
+    const addrInput = h('textarea', { class: 'input', rows: 2, oninput: (e: Event) => { E.address.manual = (e.target as HTMLTextAreaElement).value; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLTextAreaElement;
+    addrInput.value = E.address.manual;
+    const prefCb = h('input', { type: 'checkbox', checked: E.address.preferManual, onchange: (e: Event) => { E.address.preferManual = (e.target as HTMLInputElement).checked; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    item('address', 'Alamat', [
+      h('label', { class: 'field' }, h('span', null, 'Alamat manual (fallback/offline)'), addrInput),
+      h('label', { class: 'switch-row' }, h('span', null, 'Utamakan alamat manual'), prefCb),
+    ]);
+
+    item('coords', 'Koordinat GPS', null);
+    item('weather', 'Cuaca', null);
+    item('map', 'Peta mini', null);
+    item('altitude', 'Ketinggian / elevasi', null);
+    item('compass', 'Kompas', null);
+    item('photoCode', 'Kode Foto / stempel verifikasi', null);
+  }
+
+  rebuild();
+
+  const closeBtn = h('button', { class: 'btn primary full', onclick: () => overlay.remove(), style: { marginTop: '12px' } }, 'Selesai');
+  sheet.append(closeBtn);
+
+  overlay.append(sheet);
+  document.body.append(overlay);
+}
+
+// ---------- template picker ----------
+function openTemplatePickerSheet(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Pilih Templat'));
+  const list = h('div', { class: 'preset-list' });
+  const activeCard = h('div', { class: 'preset-card active' }, h('div', { class: 'preset-name' }, store.template.name), h('div', { class: 'muted small' }, 'Template aktif'));
+  list.append(activeCard);
+  for (const p of store.presets) {
+    const card = h('div', { class: 'preset-card', onclick: async () => {
+      await store.applyPreset(p.name);
+      camScreen?.refreshOverlay();
+      overlay.remove();
+      toast(`Template "${p.name}" diterapkan`, 'ok');
+    } }, h('div', { class: 'preset-name' }, p.name), h('div', { class: 'muted small' }, 'Preset lokal'));
+    list.append(card);
+  }
+  const editBtn = h('button', { class: 'btn primary full', onclick: () => { overlay.remove(); openEditTemplateSheet(); } }, 'Edit template');
+  sheet.append(list, editBtn);
+  overlay.append(sheet);
+  document.body.append(overlay);
+}
+
+// ---------- gallery ----------
+function openGallery(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet tall' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Foto Lokal'));
+  const grid = h('div', { class: 'photo-grid' });
+  sheet.append(grid);
+  overlay.append(sheet);
+  document.body.append(overlay);
+  void (async () => {
+    const photos = await store.listPhotos();
+    if (photos.length === 0) { grid.append(h('div', { class: 'empty' }, 'Belum ada foto.')); return; }
+    for (const p of photos) {
+      const blob = await store.getPhotoBlob(p, 'wm');
+      const url = blob ? URL.createObjectURL(blob) : '';
+      const card = h('div', { class: 'photo-card' });
+      const img = h('img', { src: url, alt: p.code }) as HTMLImageElement;
+      img.addEventListener('click', () => openPhotoViewer(p));
+      const meta = h('div', { class: 'photo-meta' }, h('strong', null, p.code), h('div', { class: 'muted small' }, new Date(p.createdAt).toLocaleString('id-ID')));
+      card.append(img, meta);
+      grid.append(card);
+    }
+  })();
+}
+
+function openPhotoViewer(p: import('./types').PhotoRecord): void {
+  const overlay = h('div', { class: 'modal-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const card = h('div', { class: 'viewer-card' });
+  void (async () => {
+    const blob = await store.getPhotoBlob(p, 'wm');
+    const url = blob ? URL.createObjectURL(blob) : '';
+    const img = h('img', { src: url, alt: p.code, class: 'viewer-img' });
+    const meta = h('div', { class: 'viewer-meta' },
+      h('h3', null, p.code),
+      h('div', null, new Date(p.createdAt).toLocaleString('id-ID')),
+      h('div', null, p.address || '—'),
+      p.lat !== null ? h('div', null, `Lat ${p.lat.toFixed(6)}, Lon ${p.lon?.toFixed(6)} (±${Math.round(p.accuracy ?? 0)} m)`) : null,
+      p.altitude !== null ? h('div', null, `Ketinggian ${Math.round(p.altitude)} m`) : null,
+      p.note ? h('div', null, `Catatan: ${p.note}`) : null,
+      h('div', { class: 'muted small' }, `SHA-256 ${p.hash}`),
+      h('div', { class: 'muted small' }, `Sinkron: ${p.syncMarker} · ${p.mockSuspected ? 'Mock terdeteksi' : 'Non-mock'}`)
+    );
+    const actions = h('div', { class: 'btn-row' });
+    const dl = h('button', { class: 'btn ghost', onclick: () => { if (blob) downloadBlob(blob, `${p.code}.jpg`); } }, 'Unduh');
+    const del = h('button', { class: 'btn danger', onclick: async () => {
+      const ok = await confirmDialog({ title: 'Hapus foto?', message: `Hapus ${p.code}?`, danger: true, confirmText: 'Hapus' });
+      if (!ok) return;
+      await store.deletePhoto(p.id);
+      overlay.remove();
+      toast('Foto dihapus', 'ok');
+      if (activeTab === 'laporan') void refreshReports();
+    } }, 'Hapus');
+    const close = h('button', { class: 'btn ghost', onclick: () => overlay.remove() }, 'Tutup');
+    actions.append(dl, del, close);
+    card.append(img, meta, actions);
+  })();
+  overlay.append(card);
+  document.body.append(overlay);
+}
+
+// ---------- helpers ----------
+function cameraFilterCss(f: string): string {
+  const map: Record<string, string> = {
+    none: 'none', cerah: 'brightness(1.12) saturate(1.15) contrast(1.02)',
+    kontras: 'contrast(1.18) saturate(1.05)', hangat: 'sepia(0.18) saturate(1.2) brightness(1.04)',
+    dingin: 'hue-rotate(-10deg) saturate(0.95) brightness(1.03)', kecantikan: 'brightness(1.08) saturate(1.08) contrast(0.96) blur(0.4px)',
+  };
+  return map[f] ?? 'none';
+}
+
+function formatBytes(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+// ---------- bootstrap ----------
+async function bootstrap(): Promise<void> {
+  await store.init();
+  await geo.init();
+  verifyOn = store.settings.verifyPhoto;
+  camScreen = buildCameraScreen();
+  screenEls['foto'] = camScreen.root;
+  stage.append(camScreen.root);
+  switchTab('foto');
+  void camera.start('environment');
+  geo.start();
+  const enableOri = () => { geo.enableOrientation(); };
+  window.addEventListener('click', enableOri, { once: true });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => { /* opsional */ });
+  }
+  // switchTab already called above
+}
+
+void bootstrap();

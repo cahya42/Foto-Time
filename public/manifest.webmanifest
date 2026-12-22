@@ -1,0 +1,16 @@
+{
+  "name": "FotoTime — Kamera Dokumentasi Lapangan",
+  "short_name": "FotoTime",
+  "description": "Kamera dokumentasi lapangan ber-watermark. Lokal, tanpa akun, tanpa cloud.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1117",
+  "theme_color": "#0b1117",
+  "lang": "id",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "./icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
