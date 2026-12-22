@@ -215,7 +215,7 @@ export class CameraController extends EventTarget {
       } else if (err?.name === 'NotReadableError') {
         this.error = 'Kamera sedang dipakai aplikasi lain.';
       } else {
-        this.error = `Kamera gagal dibuka: ${err?.message ?? 'kesalahan tidak diketahui'}.`;
+        this.error = `Kamera gagal dibuka: ${err?.name ?? 'Error'} - ${err?.message ?? 'kesalahan tidak diketahui'}.`;
       }
       this.stream = null;
       this.emit();

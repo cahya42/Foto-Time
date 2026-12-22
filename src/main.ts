@@ -177,7 +177,8 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const zoom2 = h('button', { class: 'chip', onclick: () => setZoom(2) }, '2x');
   const editQuickBtn = h('button', { class: 'sidebtn', title: 'Edit Cepat', onclick: () => openEditQuick() }, icon('edit', 20));
   const gpsBtn = h('button', { class: 'sidebtn', title: 'Cek lokasi GPS', onclick: () => void refreshGps() }, icon('gps', 20));
-  side.append(zoom1, zoom2, editQuickBtn, gpsBtn);
+  const compassBtn = h('button', { class: 'sidebtn', title: 'Aktifkan kompas', onclick: () => { geo.enableOrientation(); updateGpsChip(); } }, icon('compass', 20));
+  side.append(zoom1, zoom2, editQuickBtn, gpsBtn, compassBtn);
 
   const bottom = h('div', { class: 'cam-bottom' });
   const thumbBtn = h('button', { class: 'thumb-btn', id: 'localThumb', onclick: () => openGallery() });
@@ -236,7 +237,9 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 46) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
     else if (s.status === 'error') text = `Lokasi: ${s.error}`;
     else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
-    gpsChip.textContent = text;
+    const c = s.compass;
+    const compassText = c === null ? 'Kompas: —' : `Kompas: ${Math.round(c)}°`;
+    gpsChip.textContent = `${text}  ·  ${compassText}`;
   }
 
   function layoutOverlay(): void {
