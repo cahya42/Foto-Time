@@ -151,7 +151,7 @@ export class GeoService extends EventTarget {
     // Reverse geocoding dengan cache
     if (!this.state.address || this.state.addressSource !== 'geocode' || moved) {
       try {
-        const key = `geo:addr:${round4(lat)},${round4(lon)}`;
+        const key = `geo:addr:v2:${round4(lat)},${round4(lon)}`;
         const cached = await idbGet<string>('kv', key);
         if (cached) {
           this.state.address = cached;
@@ -199,16 +199,21 @@ export class GeoService extends EventTarget {
   }
 
   private async reverseGeocode(lat: number, lon: number): Promise<string> {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=id&addressdetails=1`;
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=id&addressdetails=1`;
     const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error('geocode http');
     const j = await res.json();
     const a = j?.address ?? {};
     const parts: string[] = [];
-    if (a.road) parts.push(a.road);
-    if (a.suburb || a.village || a.neighbourhood) parts.push(a.suburb || a.village || a.neighbourhood);
-    if (a.city || a.town || a.county || a.state_district) parts.push(a.city || a.town || a.county || a.state_district);
-    if (a.state) parts.push(a.state);
+    const add = (v?: string) => { if (v && !parts.includes(v)) parts.push(v); };
+    add(a.house_number ? `${a.road ?? ''} No. ${a.house_number}`.trim() : a.road);
+    add(a.residential);
+    add(a.neighbourhood);
+    add(a.suburb);
+    add(a.village || a.hamlet);
+    add(a.city_district);
+    add(a.town || a.city || a.county || a.state_district);
+    add(a.state);
     if (parts.length === 0 && j?.display_name) parts.push(j.display_name);
     return parts.filter(Boolean).join(', ') || j?.display_name || '';
   }
