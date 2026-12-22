@@ -669,7 +669,8 @@ export function drawOverlay(
     }
     // needle
     if (deg !== null) {
-      const a = (deg * Math.PI) / 180;
+      // Jarum menunjuk utara: putar berlawanan arah heading.
+      const a = (-deg * Math.PI) / 180;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(a);
