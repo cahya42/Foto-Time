@@ -429,18 +429,18 @@ export function drawOverlay(
   }
 
   // Footer columns
+  // Teks info selalu di bawah nama, bukan di samping.
+  const mapSpace = tpl.elements.map.enabled ? (wide ? 30 * u : Math.min(width * 0.42, Math.max(26 * u, 36 * u))) + 3 * u : 0;
+  const brandW = colW;
+  const infoW = Math.max(10 * u, colW - mapSpace);
   const brand = tpl.elements.logo.enabled || tpl.elements.styledText.enabled || tpl.elements.tag.enabled || tpl.elements.nameCard.enabled
-    ? buildBrandColumn(wide ? colW * 0.46 : colW)
+    ? buildBrandColumn(brandW)
     : { ops: [] as Op[], height: 0 };
   const info = (tpl.elements.time.enabled || tpl.elements.address.enabled || tpl.elements.coords.enabled || tpl.elements.altitude.enabled || tpl.elements.weather.enabled)
-    ? buildInfoColumn(wide ? colW - colW * 0.46 - 3 * u : colW)
+    ? buildInfoColumn(infoW)
     : { ops: [] as Op[], height: 0 };
 
-  const leftW = wide ? colW * 0.46 : colW;
-  const rightW = wide ? colW - leftW - 3 * u : colW;
-  const footerH = wide
-    ? Math.max(brand.height, info.height) + 2 * innerPad
-    : brand.height + (brand.height > 0 && info.height > 0 ? 2.2 * u : 0) + info.height + 2 * innerPad;
+  const footerH = brand.height + (brand.height > 0 && info.height > 0 ? 2.2 * u : 0) + info.height + 2 * innerPad;
 
   // Verification strip
   const photoCodeEnabled = tpl.elements.photoCode.enabled;
@@ -473,13 +473,9 @@ export function drawOverlay(
     ctx.translate(contentX, contentY);
     for (const op of brand.ops) op(ctx);
     ctx.restore();
-    // info
+    // info (selalu di bawah nama)
     ctx.save();
-    if (wide) {
-      ctx.translate(contentX + leftW + 3 * u, contentY);
-    } else {
-      ctx.translate(contentX, contentY + brand.height + (brand.height > 0 && info.height > 0 ? 2.2 * u : 0));
-    }
+    ctx.translate(contentX, contentY + brand.height + (brand.height > 0 && info.height > 0 ? 2.2 * u : 0));
     for (const op of info.ops) op(ctx);
     ctx.restore();
   }
