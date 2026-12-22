@@ -121,8 +121,11 @@ export class CameraController extends EventTarget {
     this.error = '';
     this.stopTracksOnly();
     const token = ++this.startToken;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.error = 'Perangkat tidak mendukung kamera (getUserMedia tidak tersedia).';
+    const getUserMedia = navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices)
+      ?? (navigator as unknown as { getUserMedia?: (c: MediaStreamConstraints, s: (stream: MediaStream) => void, e: (err: DOMException) => void) => void }).getUserMedia
+      ?? (navigator as unknown as { webkitGetUserMedia?: (c: MediaStreamConstraints, s: (stream: MediaStream) => void, e: (err: DOMException) => void) => void }).webkitGetUserMedia;
+    if (!getUserMedia) {
+      this.error = `Perangkat/peramban tidak mendukung kamera. Protokol: ${location.protocol}. mediaDevices: ${!!navigator.mediaDevices}. getUserMedia: ${!!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)}. Gunakan Chrome/Safari terbaru lewat HTTPS.`;
       this.emit();
       return;
     }
@@ -135,7 +138,14 @@ export class CameraController extends EventTarget {
           height: { ideal: 960 },
         },
       };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const stream = await new Promise<MediaStream>((resolve, reject) => {
+        const gm = getUserMedia as (...args: unknown[]) => unknown;
+        if (navigator.mediaDevices?.getUserMedia) {
+          (navigator.mediaDevices.getUserMedia(constraints) as Promise<MediaStream>).then(resolve).catch(reject);
+        } else {
+          (gm as (c: MediaStreamConstraints, s: (stream: MediaStream) => void, e: (err: DOMException) => void) => void)(constraints, resolve, reject);
+        }
+      });
       if (token !== this.startToken) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -154,7 +164,11 @@ export class CameraController extends EventTarget {
       if (token !== this.startToken) return;
       const err = e as DOMException;
       if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
-        this.error = 'Izin kamera ditolak. Aktifkan izin kamera di peramban.';
+        if (location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(location.hostname)) {
+          this.error = 'Kamera memerlukan HTTPS atau localhost. Buka aplikasi lewat HTTPS, atau jalankan di komputer ini.';
+        } else {
+          this.error = 'Izin kamera ditolak. Aktifkan izin kamera di peramban.';
+        }
       } else if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
         this.error = 'Kamera tidak ditemukan di perangkat ini.';
       } else if (err?.name === 'NotReadableError') {

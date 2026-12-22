@@ -54,6 +54,16 @@ export async function opfsDelete(name: string): Promise<void> {
   }
 }
 
+export async function opfsList(): Promise<string[]> {
+  const d = await dir(false);
+  if (!d) return [];
+  const out: string[] = [];
+  try {
+    for await (const [name] of (d as unknown as { entries: () => AsyncIterable<[string, unknown]> }).entries()) out.push(name);
+  } catch { /* */ }
+  return out;
+}
+
 export async function opfsClear(): Promise<void> {
   try {
     const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<DirHandle> };

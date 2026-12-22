@@ -209,6 +209,28 @@ export function drawOverlay(
         y += size * 1.35;
       }
     }
+    // Custom fields
+    if (Array.isArray(tpl.customFields)) {
+      for (const cf of tpl.customFields) {
+        if (!cf.enabled || !cf.value.trim()) continue;
+        y += 0.4 * u;
+        const size = 2.9 * u;
+        const label = cf.label?.trim();
+        const text = label ? `${label}: ${cf.value.trim()}` : cf.value.trim();
+        const ty = y + size * 0.86;
+        ops.push((c) => {
+          c.save();
+          setFont(c, 500, size);
+          c.fillStyle = 'rgba(255,255,255,.88)';
+          c.textAlign = 'left';
+          c.textBaseline = 'alphabetic';
+          c.fillText(ellipsize(c, text, colWidth), 0, ty);
+          c.restore();
+        });
+        y += size * 1.3;
+      }
+    }
+
     if (el.tag.enabled && el.tag.text.trim()) {
       y += 0.8 * u;
       const size = 2.9 * u;

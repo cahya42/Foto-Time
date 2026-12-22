@@ -34,7 +34,7 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
 /* camera */
 .cam-viewport { position: absolute; inset: 0; background: #000; overflow: hidden; }
 .cam-videohost { position: absolute; inset: 0; }
-.cam-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .cam-video.mirrored { transform: scaleX(-1); }
 .cam-overlay { position: absolute; pointer-events: none; z-index: 3; }
 .cam-grid { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 2; }
@@ -198,3 +198,11 @@ textarea.input { resize: vertical; }
 canvas { display: block; }
 img { max-width: 100%; }
 input[type=file] { font-size: 12px; color: var(--muted); }
+
+/* Aksesibilitas & mode satu tangan */
+body.high-contrast { filter: contrast(1.15); }
+body.high-contrast .btn, body.high-contrast .iconbtn { border: 1px solid rgba(255,255,255,.35); }
+body.large-targets .btn, body.large-targets .iconbtn, body.large-targets .navbtn, body.large-targets .shutter { transform: scale(1.08); transform-origin: center; }
+body.one-hand .cam-bottom { justify-content: flex-end; padding-right: 12px; }
+body.one-hand .shutter { width: 88px; height: 88px; }
+body.one-hand .side { right: 8px; }

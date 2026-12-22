@@ -19,11 +19,28 @@ export interface AppSettings {
   sessionDate: string;
   deviceId: string;
   syncMarker: string;
+  operatorName: string;
+  operatorRole: string;
+  projectName: string;
+  syncEndpoint: string;
+  highContrast: boolean;
+  largeTargets: boolean;
+  oneHandMode: boolean;
+  voiceShutter: boolean;
+}
+
+export interface CustomField {
+  id: string;
+  label: string;
+  value: string;
+  enabled: boolean;
 }
 
 export interface TemplateConfig {
   name: string;
   accent: string;
+  version: number;
+  customFields: CustomField[];
   elements: {
     logo: { enabled: boolean; dataUrl: string | null };
     nameCard: { enabled: boolean; photo: string | null; name: string; role: string };
@@ -42,6 +59,15 @@ export interface TemplateConfig {
 
 export interface TemplatePreset {
   name: string;
+  project: string;
+  createdAt: number;
+  template: TemplateConfig;
+}
+
+export interface TemplateVersion {
+  id: string;
+  name: string;
+  createdAt: number;
   template: TemplateConfig;
 }
 
@@ -68,6 +94,34 @@ export interface GeoState {
   mapUpdatedAt: number;
   updatedAt: number;
   error: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  createdAt: number;
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+export interface IntegrityReport {
+  checkedAt: number;
+  photosTotal: number;
+  photosOk: number;
+  photoIssues: string[];
+  videosTotal: number;
+  videosOk: number;
+  videoIssues: string[];
+}
+
+export interface SyncJob {
+  id: string;
+  createdAt: number;
+  type: 'backup' | 'photo-meta';
+  payload: string;
+  attempts: number;
+  status: 'pending' | 'done' | 'failed';
+  lastError: string;
 }
 
 export interface PhotoRecord {
@@ -97,6 +151,8 @@ export interface PhotoRecord {
   verified: boolean;
   thumb: string;
   ratio: string;
+  createdBy: string;
+  syncStatus: 'local' | 'queued' | 'synced';
 }
 
 export interface VideoRecord {
@@ -111,6 +167,8 @@ export interface VideoRecord {
   hasOverlay: boolean;
   thumb: string;
   sessionId: string;
+  createdBy: string;
+  syncStatus: 'local' | 'queued' | 'synced';
 }
 
 export interface AttendanceRecord {
@@ -123,6 +181,7 @@ export interface AttendanceRecord {
   address: string;
   photoId: string | null;
   note: string;
+  createdBy: string;
 }
 
 export interface ChecklistItem {
@@ -139,6 +198,7 @@ export interface ChecklistRecord {
   updatedAt: number;
   sessionId: string;
   items: ChecklistItem[];
+  createdBy: string;
 }
 
 export interface OverlayData {

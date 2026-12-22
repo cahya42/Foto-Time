@@ -361,6 +361,30 @@ export class GeoService extends EventTarget {
     this.dispatchEvent(new CustomEvent('change', { detail: this.state }));
   }
 
+  async prefetchOffline(lat = this.state.lat, lon = this.state.lon): Promise<{ tiles: number }> {
+    if (lat === null || lon === null) return { tiles: 0 };
+    const zooms = [14, 15, 16, 17];
+    let tiles = 0;
+    for (const z of zooms) {
+      const n = 2 ** z;
+      const world = 256 * n;
+      const latRad = (lat * Math.PI) / 180;
+      const cx = ((lon + 180) / 360) * world;
+      const cy = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * world;
+      const tx = Math.floor(cx / 256);
+      const ty = Math.floor(cy / 256);
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dy = -2; dy <= 2; dy++) {
+          const ok = await this.getTile(z, tx + dx, ty + dy);
+          if (ok) tiles++;
+        }
+      }
+    }
+    // cache address/weather by enrichment
+    try { await this.doEnrich(lat, lon); } catch { /* */ }
+    return { tiles };
+  }
+
   snapshot(): GeoState {
     return { ...this.state, mapImage: this.state.mapImage };
   }

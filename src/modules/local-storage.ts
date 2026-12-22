@@ -1,10 +1,10 @@
 import { idbGet, idbPut, idbDel, idbGetAll, idbClear, idbKeys } from '../core/idb';
-import { opfsWrite, opfsRead, opfsDelete, opfsClear } from '../core/opfs';
-import { sha256Hex, makeSyncMarker } from './verification-hash';
+import { opfsWrite, opfsRead, opfsDelete, opfsClear, opfsList } from '../core/opfs';
+import { sha256Hex, makeSyncMarker, photoRecordToVerificationMeta, computePhotoHash } from './verification-hash';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type {
-  AppSettings, TemplateConfig, TemplatePreset, PhotoRecord, VideoRecord,
-  AttendanceRecord, ChecklistRecord,
+  AppSettings, TemplateConfig, TemplatePreset, TemplateVersion, PhotoRecord, VideoRecord,
+  AttendanceRecord, ChecklistRecord, AuditEntry, IntegrityReport,
 } from '../types';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -24,11 +24,21 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sessionDate: '',
   deviceId: 'dev-' + Math.random().toString(36).slice(2, 10),
   syncMarker: makeSyncMarker(),
+  operatorName: '',
+  operatorRole: '',
+  projectName: '',
+  syncEndpoint: '',
+  highContrast: false,
+  largeTargets: false,
+  oneHandMode: false,
+  voiceShutter: false,
 };
 
 export const DEFAULT_TEMPLATE: TemplateConfig = {
   name: 'Template Lokal',
   accent: '#fbbf24',
+  version: 1,
+  customFields: [],
   elements: {
     logo: { enabled: true, dataUrl: null },
     nameCard: { enabled: true, photo: null, name: 'Nama Pengguna', role: 'Pendamping Lapangan' },
@@ -64,9 +74,9 @@ export class LocalStore extends EventTarget {
       const s = await idbGet<AppSettings>('kv', 'settings');
       if (s) this.settings = { ...DEFAULT_SETTINGS, ...s };
       const t = await idbGet<TemplateConfig>('kv', 'template');
-      if (t) this.template = { ...clone(DEFAULT_TEMPLATE), ...t, elements: { ...DEFAULT_TEMPLATE.elements, ...t.elements } };
+      if (t) this.template = { ...clone(DEFAULT_TEMPLATE), ...t, version: t.version ?? 1, customFields: Array.isArray(t.customFields) ? t.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...t.elements } };
       const p = await idbGet<TemplatePreset[]>('kv', 'presets');
-      if (Array.isArray(p)) this.presets = p;
+      if (Array.isArray(p)) this.presets = p.map((x) => ({ ...x, project: x.project ?? '', createdAt: x.createdAt ?? 0 }));
       this.ensureSession();
       await idbPut('kv', this.settings, 'settings');
     } catch (e) {
@@ -103,11 +113,12 @@ export class LocalStore extends EventTarget {
     this.emit('template');
   }
 
-  async savePreset(name: string): Promise<void> {
+  async savePreset(name: string, project = this.settings.projectName): Promise<void> {
     const existing = this.presets.findIndex((p) => p.name === name);
-    const preset: TemplatePreset = { name, template: clone(this.template) };
+    const preset: TemplatePreset = { name, project, createdAt: Date.now(), template: clone(this.template) };
     if (existing >= 0) this.presets[existing] = preset; else this.presets.push(preset);
     await idbPut('kv', this.presets, 'presets');
+    await this.addAudit('preset-save', `Preset "${name}" disimpan${project ? ` (proyek ${project})` : ''}`);
     this.emit('presets');
   }
 
@@ -324,17 +335,20 @@ export class LocalStore extends EventTarget {
 
   private async applyImportedData(data: Record<string, unknown>): Promise<void> {
     if (data.settings) this.settings = { ...DEFAULT_SETTINGS, ...(data.settings as AppSettings) };
-    if (data.template) this.template = { ...clone(DEFAULT_TEMPLATE), ...(data.template as TemplateConfig), elements: { ...DEFAULT_TEMPLATE.elements, ...(data.template as TemplateConfig).elements } };
-    if (Array.isArray(data.presets)) this.presets = data.presets as TemplatePreset[];
+    if (data.template) {
+      const t = data.template as TemplateConfig;
+      this.template = { ...clone(DEFAULT_TEMPLATE), ...t, version: t.version ?? 1, customFields: Array.isArray(t.customFields) ? t.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...t.elements } };
+    }
+    if (Array.isArray(data.presets)) this.presets = (data.presets as TemplatePreset[]).map((x) => ({ ...x, project: x.project ?? '', createdAt: x.createdAt ?? 0, template: { ...clone(DEFAULT_TEMPLATE), ...x.template, version: x.template?.version ?? 1, customFields: Array.isArray(x.template?.customFields) ? x.template.customFields : [] } }));
     // hapus store lama
     await idbClear('photos');
     await idbClear('videos');
     await idbClear('attendance');
     await idbClear('checklists');
-    if (Array.isArray(data.photos)) for (const p of data.photos as PhotoRecord[]) await idbPut('photos', p);
-    if (Array.isArray(data.videos)) for (const v of data.videos as VideoRecord[]) await idbPut('videos', v);
-    if (Array.isArray(data.attendance)) for (const a of data.attendance as AttendanceRecord[]) await idbPut('attendance', a);
-    if (Array.isArray(data.checklists)) for (const c of data.checklists as ChecklistRecord[]) await idbPut('checklists', c);
+    if (Array.isArray(data.photos)) for (const p of data.photos as PhotoRecord[]) await idbPut('photos', { ...p, createdBy: p.createdBy || 'unknown', syncStatus: p.syncStatus || 'local' });
+    if (Array.isArray(data.videos)) for (const v of data.videos as VideoRecord[]) await idbPut('videos', { ...v, createdBy: v.createdBy || 'unknown', syncStatus: v.syncStatus || 'local' });
+    if (Array.isArray(data.attendance)) for (const a of data.attendance as AttendanceRecord[]) await idbPut('attendance', { ...a, createdBy: a.createdBy || 'unknown' });
+    if (Array.isArray(data.checklists)) for (const c of data.checklists as ChecklistRecord[]) await idbPut('checklists', { ...c, createdBy: c.createdBy || 'unknown' });
     await idbPut('kv', this.settings, 'settings');
     await idbPut('kv', this.template, 'template');
     await idbPut('kv', this.presets, 'presets');
@@ -358,6 +372,116 @@ export class LocalStore extends EventTarget {
     await idbPut('kv', this.presets, 'presets');
     this.emit('change');
   }
+
+  // ---------- template versions ----------
+  private templateVersionsKey = 'template:versions';
+  async listTemplateVersions(): Promise<TemplateVersion[]> {
+    const v = await idbGet<TemplateVersion[]>('kv', this.templateVersionsKey);
+    return Array.isArray(v) ? v.sort((a, b) => b.createdAt - a.createdAt) : [];
+  }
+  async saveTemplateVersion(name?: string): Promise<TemplateVersion> {
+    const versions = await this.listTemplateVersions();
+    const ver: TemplateVersion = { id: `tv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name: (name || this.template.name || 'Versi').trim(), createdAt: Date.now(), template: clone(this.template) };
+    versions.unshift(ver);
+    await idbPut('kv', versions.slice(0, 30), this.templateVersionsKey);
+    await this.addAudit('template-version-save', `Versi "${ver.name}" disimpan`);
+    this.emit('template-versions');
+    return ver;
+  }
+  async restoreTemplateVersion(id: string): Promise<void> {
+    const versions = await this.listTemplateVersions();
+    const v = versions.find((x) => x.id === id);
+    if (!v) return;
+    this.template = clone(v.template);
+    await idbPut('kv', this.template, 'template');
+    await this.addAudit('template-version-restore', `Versi "${v.name}" dipulihkan`);
+    this.emit('template');
+  }
+  async deleteTemplateVersion(id: string): Promise<void> {
+    const versions = (await this.listTemplateVersions()).filter((x) => x.id !== id);
+    await idbPut('kv', versions, this.templateVersionsKey);
+    this.emit('template-versions');
+  }
+
+  // ---------- audit ----------
+  private auditKey = 'audit:log';
+  async addAudit(action: string, detail: string): Promise<void> {
+    try {
+      const actor = this.settings.operatorName?.trim() || this.settings.deviceId;
+      const list = (await idbGet<AuditEntry[]>('kv', this.auditKey)) ?? [];
+      list.unshift({ id: `au_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, createdAt: Date.now(), actor, action, detail });
+      await idbPut('kv', list.slice(0, 200), this.auditKey);
+      this.emit('audit');
+    } catch { /* audit opsional */ }
+  }
+  async listAudit(limit = 50): Promise<AuditEntry[]> {
+    const list = (await idbGet<AuditEntry[]>('kv', this.auditKey)) ?? [];
+    return list.slice(0, limit);
+  }
+
+  // ---------- integrity ----------
+  async verifyIntegrity(): Promise<IntegrityReport> {
+    const photos = await this.listPhotos();
+    const videos = await this.listVideos();
+    const photoIssues: string[] = [];
+    let photosOk = 0;
+    for (const p of photos) {
+      try {
+        const blob = await this.getPhotoBlob(p, 'wm');
+        if (!blob) { photoIssues.push(`${p.code}: file tidak ditemukan`); continue; }
+        const meta = photoRecordToVerificationMeta(p);
+        const hash = await computePhotoHash(blob, meta);
+        if (hash === p.hash) photosOk++;
+        else photoIssues.push(`${p.code}: hash tidak cocok`);
+      } catch (e) {
+        photoIssues.push(`${p.code}: ${(e as Error).message}`);
+      }
+    }
+    const videoIssues: string[] = [];
+    let videosOk = 0;
+    for (const v of videos) {
+      try {
+        const blob = await this.getVideoBlob(v);
+        if (!blob) { videoIssues.push(`${v.code}: file tidak ditemukan`); continue; }
+        if (blob.size === v.size) videosOk++;
+        else videoIssues.push(`${v.code}: ukuran berbeda (${blob.size} vs ${v.size})`);
+      } catch (e) {
+        videoIssues.push(`${v.code}: ${(e as Error).message}`);
+      }
+    }
+    const report: IntegrityReport = { checkedAt: Date.now(), photosTotal: photos.length, photosOk, photoIssues, videosTotal: videos.length, videosOk, videoIssues };
+    await idbPut('kv', report, 'integrity:last');
+    return report;
+  }
+  async getLastIntegrity(): Promise<IntegrityReport | null> {
+    return (await idbGet<IntegrityReport>('kv', 'integrity:last')) ?? null;
+  }
+
+  // ---------- crash recovery ----------
+  async recoverStorage(): Promise<{ removedFiles: number; removedRecords: number }> {
+    const photos = await this.listPhotos();
+    const videos = await this.listVideos();
+    const valid = new Set<string>();
+    for (const p of photos) { valid.add(`${p.id}_wm.jpg`); if (p.hasOriginal) valid.add(`${p.id}_orig.jpg`); }
+    for (const v of videos) valid.add(`${v.id}.webm`);
+    const files = await opfsList();
+    let removedFiles = 0;
+    for (const f of files) {
+      if (!valid.has(f)) { await opfsDelete(f); removedFiles++; }
+    }
+    let removedRecords = 0;
+    for (const p of photos) {
+      const b = await this.getPhotoBlob(p, 'wm');
+      if (!b) { await idbDel('photos', p.id); removedRecords++; }
+    }
+    for (const v of videos) {
+      const b = await this.getVideoBlob(v);
+      if (!b) { await idbDel('videos', v.id); removedRecords++; }
+    }
+    this.emit('change');
+    return { removedFiles, removedRecords };
+  }
+
 
   async storageEstimate(): Promise<{ usage: number; quota: number }> {
     try {

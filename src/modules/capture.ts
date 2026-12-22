@@ -31,6 +31,8 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
     template.elements.tag.text = opts.tagOverride;
   }
   const now = new Date();
+  const captureId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  await store.kvSet('capture:pending', { id: captureId, startedAt: now.getTime() });
   const code = makePhotoCode(now);
   // hash placeholder awal (hash akhir dihitung setelah render)
   const dims = targetDims(settings.ratio, settings.resolution);
@@ -107,7 +109,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
   const thumb = await makeThumb(wmBlob, 200);
 
   const record: PhotoRecord = {
-    id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: captureId,
     code,
     kind: opts.kind ?? 'foto',
     createdAt: now.getTime(),
@@ -133,9 +135,17 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
     verified: settings.verifyPhoto && settings.showVerification,
     thumb,
     ratio: settings.ratio,
+    createdBy: settings.operatorName?.trim() || settings.deviceId,
+    syncStatus: settings.syncEndpoint?.trim() ? 'queued' : 'local',
   };
 
   await store.savePhoto(record, wmBlob, origBlob);
+  await store.kvSet('capture:pending', null);
+  await store.addAudit('photo-capture', `Foto ${record.code} disimpan`);
+  if (settings.syncEndpoint?.trim()) {
+    const { syncQueue } = await import('./sync-queue');
+    await syncQueue.enqueue('photo-meta', { id: record.id, code: record.code, createdAt: record.createdAt, lat: record.lat, lon: record.lon, address: record.address });
+  }
 
   // clear pending note after capture
   if (settings.pendingNote) await store.saveSettings({ pendingNote: '' });
