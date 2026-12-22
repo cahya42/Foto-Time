@@ -237,26 +237,33 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   }
 
   function layoutOverlay(): void {
-    const rect = (camFrame ?? overlayCanvas).getBoundingClientRect();
-    const cw = rect.width; const ch = rect.height;
+    const vRect = viewport.getBoundingClientRect();
+    const [rw, rh] = ratioParts(store.settings.ratio);
+    const targetAspect = (rw || 1) / (rh || 1);
+    const viewAspect = vRect.width / vRect.height;
+    let bw = vRect.width; let bh = vRect.height;
+    if (viewAspect > targetAspect) { bh = vRect.height; bw = bh * targetAspect; }
+    else { bw = vRect.width; bh = bw / targetAspect; }
+    const left = (vRect.width - bw) / 2;
+    const top = (vRect.height - bh) / 2;
+    if (camFrame) {
+      camFrame.style.left = left + 'px';
+      camFrame.style.top = top + 'px';
+      camFrame.style.width = bw + 'px';
+      camFrame.style.height = bh + 'px';
+    }
     overlayCanvas.style.left = '0px';
     overlayCanvas.style.top = '0px';
-    overlayCanvas.style.width = cw + 'px';
-    overlayCanvas.style.height = ch + 'px';
+    overlayCanvas.style.width = bw + 'px';
+    overlayCanvas.style.height = bh + 'px';
     const dpr = window.devicePixelRatio || 1;
-    overlayCanvas.width = Math.round(cw * dpr);
-    overlayCanvas.height = Math.round(ch * dpr);
+    overlayCanvas.width = Math.round(bw * dpr);
+    overlayCanvas.height = Math.round(bh * dpr);
   }
 
   let overlayRefreshTimer: number | null = null;
   let overlayRefreshPending = false;
   function refreshOverlayNow(): void {
-    if (camFrame) {
-      const [rw, rh] = ratioParts(store.settings.ratio);
-      camFrame.style.aspectRatio = `${rw} / ${rh}`;
-      camFrame.style.maxWidth = '100%';
-      camFrame.style.maxHeight = '100%';
-    }
     const tpl = store.template;
     const now = new Date();
     const code = `FT-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-PREV`;
