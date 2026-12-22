@@ -60,6 +60,11 @@ for (const n of navItems) {
   bottomnav.append(btn);
 }
 
+window.addEventListener('popstate', () => {
+  switchTab('foto');
+  window.history.pushState({ tab: 'foto' }, '', window.location.href);
+});
+
 function switchTab(tab: Tab): void {
   activeTab = tab;
   for (const el of Object.values(screenEls)) el.classList.remove('active');
@@ -1440,6 +1445,7 @@ async function bootstrap(): Promise<void> {
   camScreen = buildCameraScreen();
   screenEls['foto'] = camScreen.root;
   stage.append(camScreen.root);
+  window.history.replaceState({ tab: 'foto' }, '', window.location.href);
   switchTab('foto');
   geo.start();
   const enableOri = () => { geo.enableOrientation(); };

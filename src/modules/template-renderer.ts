@@ -452,7 +452,7 @@ export function drawOverlay(
   // Draw footer panel
   if (footerH > 0) {
     ctx.save();
-    ctx.fillStyle = 'rgba(9,13,19,0.66)';
+    ctx.fillStyle = 'rgba(9,13,19,0.4)';
     roundRect(ctx, pad, footerTop, footerW, footerH, 2.4 * u);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
@@ -485,7 +485,7 @@ export function drawOverlay(
     const barY = height - pad - stripH;
     const barW = footerW;
     ctx.save();
-    ctx.fillStyle = 'rgba(9,13,19,0.78)';
+    ctx.fillStyle = 'rgba(9,13,19,0.3)';
     roundRect(ctx, barX, barY, barW, stripH, 1.6 * u);
     ctx.fill();
     ctx.strokeStyle = withAlpha(accent, 0.45);
@@ -531,7 +531,7 @@ export function drawOverlay(
     const ix = pad; const iy = pad;
     // panel backdrop
     ctx.save();
-    ctx.fillStyle = 'rgba(9,13,19,0.5)';
+    ctx.fillStyle = 'rgba(9,13,19,0.3)';
     roundRect(ctx, ix - 0.6 * u, iy - 0.6 * u, boxW + 1.2 * u, boxH + 1.2 * u, 1.6 * u);
     ctx.fill();
     drawImageContain(ctx, data.logoImg, ix, iy, boxW, boxH);
@@ -555,7 +555,7 @@ export function drawOverlay(
     }
     ctx.save();
     // backdrop
-    ctx.fillStyle = 'rgba(9,13,19,0.55)';
+    ctx.fillStyle = 'rgba(9,13,19,0.35)';
     roundRect(ctx, mapX - 0.6 * u, mapY - 0.6 * u, mapW + 1.2 * u, mapH + 1.2 * u, 1.8 * u);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.18)';
