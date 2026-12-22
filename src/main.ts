@@ -65,6 +65,9 @@ function switchTab(tab: Tab): void {
   for (const el of Object.values(screenEls)) el.classList.remove('active');
   const el = ensureScreen(tab);
   el.classList.add('active');
+  const fotoMode = tab === 'foto';
+  topbar.style.display = fotoMode ? 'none' : '';
+  bottomnav.style.display = fotoMode ? 'none' : '';
   renderTopbar();
   if (tab === 'foto') {
     if (!camera.isRunning) void camera.start('environment');
