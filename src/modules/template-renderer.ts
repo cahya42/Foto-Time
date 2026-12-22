@@ -549,14 +549,14 @@ export function drawOverlay(
   if (mapEnabled) {
     mapW = wide ? 30 * u : Math.min(width * 0.42, Math.max(26 * u, 36 * u));
     mapH = mapW * 0.66;
-    mapX = width - pad - mapW;
-    mapY = footerTop - 2 * u - mapH;
-    if (mapY < pad + (tpl.elements.logo.enabled ? 12 * u : 0)) mapY = pad + (tpl.elements.logo.enabled ? 12 * u : 0);
-    // ensure not below footerTop
-    if (mapY + mapH > footerTop - 1 * u) {
-      mapH = Math.max(14 * u, footerTop - 1 * u - mapY);
+    // Tempatkan peta di dalam kotak template (footer panel), sisi kanan bawah.
+    mapX = width - pad - innerPad - mapW;
+    mapY = footerBottom - innerPad - mapH;
+    if (mapY < footerTop + innerPad) mapY = footerTop + innerPad;
+    if (mapY + mapH > footerBottom - innerPad) {
+      mapH = Math.max(14 * u, footerBottom - innerPad - mapY);
       mapW = mapH / 0.66;
-      mapX = width - pad - mapW;
+      mapX = width - pad - innerPad - mapW;
     }
     ctx.save();
     // backdrop
@@ -636,8 +636,8 @@ export function drawOverlay(
       cx = mapX - d / 2 - 2 * u;
       cy = mapY + mapH - d / 2;
     } else {
-      cx = width - pad - d / 2;
-      cy = footerTop - 2 * u - d / 2;
+      cx = width - pad - innerPad - d / 2;
+      cy = footerBottom - innerPad - d / 2;
     }
     if (cx - d / 2 < pad) {
       cx = pad + d / 2;
