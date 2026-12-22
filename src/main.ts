@@ -234,48 +234,48 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
 
   function layoutOverlay(): void {
     const rect = viewport.getBoundingClientRect();
-    const vw = camera.video.videoWidth || 0;
-    const vh = camera.video.videoHeight || 0;
     const cw = rect.width; const ch = rect.height;
-    if (!vw || !vh) {
-      overlayCanvas.style.left = '0px'; overlayCanvas.style.top = '0px';
-      overlayCanvas.style.width = cw + 'px'; overlayCanvas.style.height = ch + 'px';
-      const dpr = window.devicePixelRatio || 1;
-      overlayCanvas.width = Math.round(cw * dpr); overlayCanvas.height = Math.round(ch * dpr);
-      return;
-    }
-    const vAspect = vw / vh; const cAspect = cw / ch;
-    let rw: number, rh: number, rx: number, ry: number;
-    if (vAspect > cAspect) { rw = cw; rh = cw / vAspect; rx = 0; ry = (ch - rh) / 2; }
-    else { rh = ch; rw = ch * vAspect; rx = (cw - rw) / 2; ry = 0; }
-    overlayCanvas.style.left = rx + 'px'; overlayCanvas.style.top = ry + 'px';
-    overlayCanvas.style.width = rw + 'px'; overlayCanvas.style.height = rh + 'px';
+    overlayCanvas.style.left = '0px';
+    overlayCanvas.style.top = '0px';
+    overlayCanvas.style.width = cw + 'px';
+    overlayCanvas.style.height = ch + 'px';
     const dpr = window.devicePixelRatio || 1;
-    overlayCanvas.width = Math.round(rw * dpr); overlayCanvas.height = Math.round(rh * dpr);
+    overlayCanvas.width = Math.round(cw * dpr);
+    overlayCanvas.height = Math.round(ch * dpr);
   }
 
-  function refreshOverlay(): void {
-    layoutOverlay();
-    const ctx = overlayCanvas.getContext('2d');
-    if (!ctx) return;
-    const dpr = window.devicePixelRatio || 1;
-    const cw = overlayCanvas.width / dpr; const ch = overlayCanvas.height / dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cw, ch);
+  let overlayRefreshTimer: number | null = null;
+  let overlayRefreshPending = false;
+  function refreshOverlayNow(): void {
     const tpl = store.template;
     const now = new Date();
     const code = `FT-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-PREV`;
     const g = geo.snapshot();
     void Promise.all([loadImage(tpl.elements.logo.dataUrl), loadImage(tpl.elements.nameCard.photo)]).then(([logoImg, avatarImg]) => {
+      layoutOverlay();
+      const ctx = overlayCanvas.getContext('2d');
+      if (!ctx) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cw = overlayCanvas.width / dpr; const ch = overlayCanvas.height / dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
       const od = {
         time: now, address: g.address, addressIsManual: tpl.elements.address.preferManual,
         lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
         compass: g.compass, mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: verifyOn ? 'pratinjau' : '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
       };
-      ctx.clearRect(0, 0, cw, ch);
       drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification);
     });
+  }
+
+  function refreshOverlay(): void {
+    if (overlayRefreshTimer !== null) { overlayRefreshPending = true; return; }
+    overlayRefreshTimer = window.setTimeout(() => {
+      overlayRefreshTimer = null;
+      if (overlayRefreshPending) { overlayRefreshPending = false; refreshOverlayNow(); }
+    }, 120);
+    refreshOverlayNow();
   }
 
   setInterval(() => { if (activeTab === 'foto') refreshOverlay(); }, 1000);
