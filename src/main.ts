@@ -1,7 +1,7 @@
 import { h, toast, confirmDialog, promptDialog, downloadBlob } from './core/dom';
 import { store } from './context';
 import { geo } from './context';
-import { CameraController } from './modules/camera';
+import { CameraController, ratioParts } from './modules/camera';
 import { setCameraController } from './modules/capture';
 import { capturePhoto } from './modules/capture';
 import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
@@ -16,6 +16,7 @@ type Tab = 'laporan' | 'video' | 'foto' | 'absensi' | 'checklist';
 let activeTab: Tab = 'foto';
 let verifyOn = store.settings.verifyPhoto;
 let camScreen: { root: HTMLElement; refreshOverlay: () => void } | null = null;
+let camFrame: HTMLElement | null = null;
 let shutterHandler: (() => void) | null = null;
 let voiceRecognition: { stop: () => void } | null = null;
 
@@ -124,9 +125,12 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const root = h('section', { class: 'screen camera-screen', id: 'screen-foto' });
 
   const viewport = h('div', { class: 'cam-viewport', id: 'camViewport' });
+  const frame = h('div', { class: 'cam-frame', id: 'camFrame' });
   const videoHost = h('div', { class: 'cam-videohost' });
   videoHost.append(camera.video);
   const overlayCanvas = h('canvas', { class: 'cam-overlay', id: 'camOverlay' }) as HTMLCanvasElement;
+  frame.append(videoHost, overlayCanvas);
+  camFrame = frame;
   const gridEl = h('div', { class: 'cam-grid', id: 'camGrid' });
   const flashEl = h('div', { class: 'cam-flash', id: 'camFlash' });
   const msgEl = h('div', { class: 'cam-msg', id: 'camMsg' });
@@ -188,7 +192,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   tplBtn.append(tplMini, tplText);
 
   bottom.append(thumbBtn, shutter, tplBtn);
-  viewport.append(videoHost, overlayCanvas, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
+  viewport.append(frame, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
     camHelp.style.display = camera.isRunning ? 'none' : 'block';
@@ -233,7 +237,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   }
 
   function layoutOverlay(): void {
-    const rect = viewport.getBoundingClientRect();
+    const rect = (camFrame ?? overlayCanvas).getBoundingClientRect();
     const cw = rect.width; const ch = rect.height;
     overlayCanvas.style.left = '0px';
     overlayCanvas.style.top = '0px';
@@ -247,6 +251,12 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   let overlayRefreshTimer: number | null = null;
   let overlayRefreshPending = false;
   function refreshOverlayNow(): void {
+    if (camFrame) {
+      const [rw, rh] = ratioParts(store.settings.ratio);
+      camFrame.style.aspectRatio = `${rw} / ${rh}`;
+      camFrame.style.maxWidth = '100%';
+      camFrame.style.maxHeight = '100%';
+    }
     const tpl = store.template;
     const now = new Date();
     const code = `FT-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-PREV`;
