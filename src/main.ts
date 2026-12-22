@@ -242,6 +242,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   tplBtn.append(tplMini, tplText);
 
   bottom.append(thumbBtn, tplBtn);
+  bottom.append(shutter);
   viewport.append(frame, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
