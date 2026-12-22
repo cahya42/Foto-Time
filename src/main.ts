@@ -1208,7 +1208,10 @@ function openEditTemplateSheet(): void {
     item('weather', 'Cuaca', null);
     item('map', 'Peta mini', null);
     item('altitude', 'Ketinggian / elevasi', null);
-    item('compass', 'Kompas', null);
+    const compassOffsetInput = h('input', { type: 'number', class: 'input', value: String((E as { compass: { offset?: number } }).compass.offset ?? 0), oninput: (e: Event) => { (E as { compass: { offset?: number } }).compass.offset = Number((e.target as HTMLInputElement).value) || 0; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); } }) as HTMLInputElement;
+    item('compass', 'Kompas', [
+      h('label', { class: 'field' }, h('span', null, 'Offset kalibrasi (°)'), compassOffsetInput),
+    ]);
     item('photoCode', 'Kode Foto / stempel verifikasi', null);
   }
 

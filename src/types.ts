@@ -52,7 +52,7 @@ export interface TemplateConfig {
     weather: { enabled: boolean };
     map: { enabled: boolean };
     altitude: { enabled: boolean };
-    compass: { enabled: boolean };
+    compass: { enabled: boolean; offset?: number };
     photoCode: { enabled: boolean };
   };
 }

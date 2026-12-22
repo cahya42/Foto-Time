@@ -638,7 +638,9 @@ export function drawOverlay(
     if (cx - d / 2 < pad) {
       cx = pad + d / 2;
     }
-    const deg = data.compass;
+    const rawDeg = data.compass;
+    const offset = tpl.elements.compass.offset ?? 0;
+    const deg = rawDeg === null ? null : ((rawDeg + offset) % 360 + 360) % 360;
     ctx.save();
     // backdrop
     ctx.fillStyle = 'rgba(9,13,19,0.55)';

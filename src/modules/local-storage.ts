@@ -50,7 +50,7 @@ export const DEFAULT_TEMPLATE: TemplateConfig = {
     weather: { enabled: true },
     map: { enabled: true },
     altitude: { enabled: true },
-    compass: { enabled: true },
+    compass: { enabled: true, offset: 0 },
     photoCode: { enabled: true },
   },
 };
