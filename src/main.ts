@@ -1442,7 +1442,6 @@ async function bootstrap(): Promise<void> {
   screenEls['foto'] = camScreen.root;
   stage.append(camScreen.root);
   switchTab('foto');
-  void camera.start('environment');
   geo.start();
   const enableOri = () => { geo.enableOrientation(); };
   window.addEventListener('click', enableOri, { once: true });
