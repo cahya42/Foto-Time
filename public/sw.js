@@ -1,5 +1,5 @@
 /* FotoTime service worker: cache-first untuk aset lokal agar aplikasi tetap bisa dibuka offline. */
-const CACHE = 'fototime-shell-v18';
+const CACHE = 'fototime-shell-v19';
 const OFFLINE = 'fototime-offline-v1';
 const OFFLINE_HOSTS = new Set(['tile.openstreetmap.org', 'nominatim.openstreetmap.org', 'api.open-meteo.com']);
 

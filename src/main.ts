@@ -195,6 +195,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   shutter.append(shutterInner);
   // Tombol shutter bisa dipindah-pindah (drag).
   shutter.style.position = 'absolute';
+  shutter.style.zIndex = '8';
   shutter.style.bottom = '14px';
   shutter.style.left = '50%';
   shutter.style.transform = 'translateX(-50%)';
@@ -205,8 +206,14 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
       const raw = localStorage.getItem('shutterPos');
       if (!raw) return;
       const p = JSON.parse(raw);
-      if (typeof p.left === 'string') shutter.style.left = p.left;
-      if (typeof p.bottom === 'string') shutter.style.bottom = p.bottom;
+      const left = typeof p.left === 'string' ? p.left : '';
+      const bottom = typeof p.bottom === 'string' ? p.bottom : '';
+      const ln = parseFloat(left);
+      const bn = parseFloat(bottom);
+      if (!Number.isFinite(ln) || !Number.isFinite(bn)) return;
+      if (ln < 0 || bn < 0) return;
+      shutter.style.left = left;
+      shutter.style.bottom = bottom;
       shutter.style.transform = 'none';
     } catch { /* */ }
   };
@@ -242,7 +249,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   tplBtn.append(tplMini, tplText);
 
   bottom.append(thumbBtn, tplBtn);
-  bottom.append(shutter);
+  viewport.append(shutter);
   viewport.append(frame, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
