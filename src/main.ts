@@ -161,7 +161,8 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   startCamBtn.style.top = '50%';
   startCamBtn.style.left = '50%';
   startCamBtn.style.transform = 'translate(-50%, -50%)';
-  startCamBtn.style.zIndex = '7';
+  startCamBtn.style.zIndex = '6';
+  msgEl.style.zIndex = '8';
 
   const camHelp = h('div', { class: 'cam-help', id: 'camHelp' });
   camHelp.style.position = 'absolute';

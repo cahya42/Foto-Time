@@ -179,14 +179,27 @@ export class CameraController extends EventTarget {
           height: { ideal: 960 },
         },
       };
-      const stream = await new Promise<MediaStream>((resolve, reject) => {
-        const gm = getUserMedia as (...args: unknown[]) => unknown;
-        if (navigator.mediaDevices?.getUserMedia) {
-          (navigator.mediaDevices.getUserMedia(constraints) as Promise<MediaStream>).then(resolve).catch(reject);
+      const requestStream = async (c: MediaStreamConstraints): Promise<MediaStream> => {
+        return new Promise<MediaStream>((resolve, reject) => {
+          const gm = getUserMedia as (...args: unknown[]) => unknown;
+          if (navigator.mediaDevices?.getUserMedia) {
+            (navigator.mediaDevices.getUserMedia(c) as Promise<MediaStream>).then(resolve).catch(reject);
+          } else {
+            (gm as (cc: MediaStreamConstraints, s: (stream: MediaStream) => void, e: (err: DOMException) => void) => void)(c, resolve, reject);
+          }
+        });
+      };
+      let stream: MediaStream;
+      try {
+        stream = await requestStream(constraints);
+      } catch (e) {
+        const err = e as DOMException;
+        if (err?.name === 'OverconstrainedError' || err?.name === 'NotFoundError' || err?.name === 'NotReadableError') {
+          stream = await requestStream({ audio: false, video: { facingMode: { ideal: facing } } });
         } else {
-          (gm as (c: MediaStreamConstraints, s: (stream: MediaStream) => void, e: (err: DOMException) => void) => void)(constraints, resolve, reject);
+          throw e;
         }
-      });
+      }
       if (token !== this.startToken) {
         stream.getTracks().forEach((t) => t.stop());
         return;
