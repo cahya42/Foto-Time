@@ -93,7 +93,7 @@ function switchTab(tab: Tab): void {
 function updateShutterVisibility(): void {
   if (!shutterEl) return;
   const hasOverlay = !!document.querySelector('.drawer-backdrop, .sheet-backdrop, .modal-backdrop');
-  shutterEl.style.display = (activeTab === 'foto' && !hasOverlay) ? '' : 'none';
+  shutterEl.style.display = (activeTab === 'foto' && !hasOverlay && camera.isRunning) ? '' : 'none';
 }
 
 // Sembunyikan tombol shutter saat menu/dialog lain terbuka.
@@ -315,6 +315,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
     camHelp.style.display = camera.isRunning ? 'none' : 'block';
+    updateShutterVisibility();
   };
   camera.addEventListener('change', syncStartCamBtn);
   syncStartCamBtn();
@@ -324,7 +325,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   viewport.append(gpsChip);
   root.append(viewport, bottom);
 
-  camera.addEventListener('change', () => { updateCamMsg(); syncMirrorClass(); refreshOverlay(); });
+  camera.addEventListener('change', () => { updateCamMsg(); syncMirrorClass(); refreshOverlay(); updateShutterVisibility(); });
   geo.addEventListener('change', () => { updateGpsChip(); refreshOverlay(); updateTplMini(); });
 
   function syncMirrorClass(): void {
