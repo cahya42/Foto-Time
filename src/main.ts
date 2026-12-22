@@ -351,7 +351,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   function updateGpsChip(): void {
     const s = geo.snapshot();
     let text = 'Lokasi: mencari…';
-    if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 46) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
+    if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 90) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
     else if (s.status === 'error') text = `Lokasi: ${s.error}`;
     else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
     gpsChip.textContent = text;

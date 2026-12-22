@@ -352,7 +352,7 @@ export function drawOverlay(
       if (addr) {
         y += 0.6 * u;
         const size = 3.0 * u;
-        const maxLines = wide ? 3 : 2;
+        const maxLines = wide ? 4 : 3;
         setFont(ctx, 500, size);
         const lines = wrapText(ctx, addr, colWidth, maxLines);
         const lh = size * 1.32;

@@ -146,7 +146,7 @@ export class GeoService extends EventTarget {
     // Reverse geocoding dengan cache
     if (!this.state.address || this.state.addressSource !== 'geocode' || moved) {
       try {
-        const key = `geo:addr:v2:${round4(lat)},${round4(lon)}`;
+        const key = `geo:addr:v3:${round4(lat)},${round4(lon)}`;
         const cached = await idbGet<string>('kv', key);
         if (cached) {
           this.state.address = cached;
@@ -206,11 +206,15 @@ export class GeoService extends EventTarget {
     add(a.neighbourhood);
     add(a.suburb);
     add(a.village || a.hamlet);
-    add(a.city_district);
+    add(a.city_district || a.district);
     add(a.town || a.city || a.county || a.state_district);
     add(a.state);
-    if (parts.length === 0 && j?.display_name) parts.push(j.display_name);
-    return parts.filter(Boolean).join(', ') || j?.display_name || '';
+    // Jika data terlalu sedikit, gunakan nama lengkap dari Nominatim agar alamat tetap lengkap.
+    if (parts.length < 3 && j?.display_name) {
+      return String(j.display_name);
+    }
+    if (parts.length === 0 && j?.display_name) parts.push(String(j.display_name));
+    return parts.filter(Boolean).join(', ') || (j?.display_name ? String(j.display_name) : '');
   }
 
   private async fetchWeather(lat: number, lon: number): Promise<WeatherInfo | null> {
