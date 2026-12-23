@@ -6,3 +6,4 @@ dist
 android/keystore.properties
 android/fototime-release.keystore
 *.apk
+*.aab
