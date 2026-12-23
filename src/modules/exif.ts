@@ -5,6 +5,10 @@
 
 export interface AuthExifInfo {
   code: string;
+  /** SHA-256 JPEG mentah (tanpa segmen EXIF ini). Dipakai untuk verifikasi mandiri file. */
+  imageSha256?: string;
+  /** Metadata kanonik foto untuk verifikasi hash gabungan. */
+  meta?: import('./verification-hash').VerificationMeta;
   createdAt: Date;
   sha256: string;
   originalSha256?: string;
@@ -174,6 +178,8 @@ export function buildAuthExifSegment(info: AuthExifInfo): Uint8Array {
     waktu: d.toISOString(),
     sha256: info.sha256,
     sha256Asli: info.originalSha256 || null,
+    sha256Gambar: info.imageSha256 || null,
+    meta: info.meta || null,
     template: info.templateName,
     operator: info.operatorName || null,
     perangkat: info.deviceId || null,
@@ -200,7 +206,7 @@ export function buildAuthExifSegment(info: AuthExifInfo): Uint8Array {
     asciiEntry(0x010E, summary),
     asciiEntry(0x010F, 'FotoTime'),
     asciiEntry(0x0110, 'FotoTime'),
-    asciiEntry(0x0131, 'FotoTime 1.0'),
+    asciiEntry(0x0131, 'FotoTime 1.2'),
     asciiEntry(0x0132, local),
     asciiEntry(0x013B, info.operatorName?.trim() || info.deviceId || 'FotoTime'),
   ];

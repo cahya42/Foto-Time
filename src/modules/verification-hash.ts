@@ -56,10 +56,15 @@ export function buildVerificationMeta(input: Omit<VerificationMeta, 'app' | 'ver
   return { ...input, isoTime: new Date(input.createdAt).toISOString(), app: 'FotoTime', version: 1 };
 }
 
-/** Hash gabungan: byte gambar + metadata kanonik. Mengubah satu bit gambar mengubah hash. */
-export async function computePhotoHash(blob: Blob, meta: VerificationMeta): Promise<string> {
-  const imgHash = await sha256Hex(blob);
-  return sha256Hex(JSON.stringify({ img: imgHash, meta }));
+/** Hash gabungan dari hash gambar yang sudah dihitung + metadata kanonik. */
+export async function computePhotoHashFromImageHash(imgHash: string, meta: VerificationMeta): Promise<string> {
+  return sha256Hex(JSON.stringify({ img: imgHash, meta }));
+}
+
+/** Hash gabungan: byte gambar + metadata kanonik. Mengubah satu bit gambar mengubah hash. */
+export async function computePhotoHash(blob: Blob, meta: VerificationMeta): Promise<string> {
+  const imgHash = await sha256Hex(blob);
+  return computePhotoHashFromImageHash(imgHash, meta);
 }
 
 export function metaToBase64(meta: VerificationMeta): string {

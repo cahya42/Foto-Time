@@ -2,7 +2,7 @@ import { store } from './local-storage';
 import { geo as geoService } from '../context';
 import { CameraController, renderFrame, canvasToBlob, targetDimsForView } from './camera';
 import { drawOverlay, effectiveAddress, loadImage } from './template-renderer';
-import { sha256Hex, computePhotoHash, makePhotoCode, buildVerificationMeta } from './verification-hash';
+import { sha256Hex, computePhotoHashFromImageHash, makePhotoCode, buildVerificationMeta } from './verification-hash';
 import { saveToGallery } from './gallery-save';
 import { compass } from './compass';
 import { addAuthExif } from './exif';
@@ -124,7 +124,8 @@ async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResu
     syncMarker: settings.syncMarker, mockSuspected, mockReason, templateName: template.name,
     note: opts.note ?? settings.pendingNote,
   });
-  const finalHash = await computePhotoHash(wmBlob, meta);
+  const imgHash = await sha256Hex(wmBlob);
+  const finalHash = await computePhotoHashFromImageHash(imgHash, meta);
 
   const origBlob = await origPromise;
   const origHash = origBlob ? await sha256Hex(origBlob) : '';
@@ -141,11 +142,12 @@ async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResu
       syncMarker: settings.syncMarker, mockSuspected,
       verified: settings.verifyPhoto && settings.showVerification,
       sha256: finalHash, originalSha256: origHash,
+      imageSha256: imgHash, meta,
     };
     const wmGalleryBlob = await addAuthExif(wmBlob, { ...authBase, variant: 'ber-watermark' });
     const wmSave = saveToGallery(wmGalleryBlob, `${code}.jpg`);
     const origSave = origBlob
-      ? addAuthExif(origBlob, { ...authBase, variant: 'asli' }).then((b) => saveToGallery(b, `${code}-asli.jpg`))
+      ? addAuthExif(origBlob, { ...authBase, variant: 'asli', imageSha256: origHash }).then((b) => saveToGallery(b, `${code}-asli.jpg`))
       : Promise.resolve(false);
     const [wmOk] = await Promise.all([wmSave, origSave]);
     gallerySaved = wmOk;
@@ -177,6 +179,7 @@ async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResu
     syncMarker: settings.syncMarker,
     note: opts.note ?? settings.pendingNote ?? '',
     templateName: template.name,
+    tag: template.elements.tag.enabled ? template.elements.tag.text.trim() : '',
     verified: settings.verifyPhoto && settings.showVerification,
     thumb,
     ratio: settings.ratio,

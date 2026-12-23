@@ -150,6 +150,8 @@ export interface PhotoRecord {
   syncMarker: string;
   note: string;
   templateName: string;
+  /** Teks tag template saat foto diambil (untuk pencarian riwayat). */
+  tag?: string;
   verified: boolean;
   thumb: string;
   ratio: string;

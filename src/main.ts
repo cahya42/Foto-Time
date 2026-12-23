@@ -1,4 +1,4 @@
-import { h, toast, confirmDialog, promptDialog, downloadBlob } from './core/dom';
+import { h, toast, confirmDialog, promptDialog, downloadBlob, dateKey } from './core/dom';
 import { Capacitor } from '@capacitor/core';
 import { canSaveToGallery } from './modules/gallery-save';
 import { compass } from './modules/compass';
@@ -9,13 +9,17 @@ import { setCameraController } from './modules/capture';
 import { capturePhoto } from './modules/capture';
 import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
 import { icon } from './ui/icons';
+import { verifyJpegFile, verifyRecordBlob, type VerifyResult, type VerifyStatus } from './modules/verify-file';
+import { BUILTIN_TEMPLATES } from './modules/template-presets';
+import { sha256Hex, computePhotoHashFromImageHash, photoRecordToVerificationMeta } from './modules/verification-hash';
+import type { TemplateConfig } from './types';
 import './styles.css';
 
 // ---------- global state ----------
 const camera = new CameraController();
 setCameraController(camera);
 
-type Tab = 'laporan' | 'video' | 'foto' | 'absensi' | 'checklist';
+type Tab = 'laporan' | 'video' | 'foto' | 'absensi' | 'checklist' | 'riwayat';
 let activeTab: Tab = 'foto';
 let verifyOn = store.settings.verifyPhoto;
 let camScreen: { root: HTMLElement; refreshOverlay: () => void } | null = null;
@@ -42,6 +46,7 @@ function ensureScreen(tab: Tab): HTMLElement {
   else if (tab === 'video') el = buildVideoScreen();
   else if (tab === 'absensi') el = buildAttendanceScreen();
   else if (tab === 'checklist') el = buildChecklistScreen();
+  else if (tab === 'riwayat') el = buildHistoryScreen();
   else el = camScreen!.root;
   screenEls[tab] = el;
   stage.append(el);
@@ -55,6 +60,7 @@ const navItems: { key: Tab; label: string; icon: string }[] = [
   { key: 'foto', label: 'Foto', icon: 'photo' },
   { key: 'absensi', label: 'Absensi', icon: 'attendance' },
   { key: 'checklist', label: 'Daftar Periksa', icon: 'checklist' },
+  { key: 'riwayat', label: 'Riwayat', icon: 'history' },
 ];
 for (const n of navItems) {
   const btn = h('button', { class: 'navbtn', 'data-tab': n.key, onclick: () => switchTab(n.key) },
@@ -90,6 +96,7 @@ function switchTab(tab: Tab): void {
   if (tab === 'laporan') void refreshReports();
   if (tab === 'absensi') void refreshAttendance();
   if (tab === 'checklist') void refreshChecklists();
+  if (tab === 'riwayat') void refreshHistory();
   if (tab === 'video') void refreshVideos();
 }
 
@@ -117,7 +124,7 @@ function renderTopbar(): void {
       h('button', { class: 'iconbtn', title: 'Flip kamera', onclick: () => void flipCamera() }, icon('flip', 22))
     );
   } else {
-    const titles: Record<Tab, string> = { laporan: 'Laporan', video: 'Video', foto: 'Foto', absensi: 'Absensi', checklist: 'Daftar Periksa' };
+    const titles: Record<Tab, string> = { laporan: 'Laporan', video: 'Video', foto: 'Foto', absensi: 'Absensi', checklist: 'Daftar Periksa', riwayat: 'Riwayat Foto' };
     topbar.append(
       h('button', { class: 'iconbtn', title: 'Menu', onclick: () => openDrawer() }, icon('menu', 22)),
       h('h1', { class: 'topbar-title' }, titles[activeTab]),
@@ -532,7 +539,8 @@ function buildReportsScreen(): HTMLElement {
   const exportCsv = h('button', { class: 'btn ghost sm', onclick: () => void exportReportCSV() }, 'Ekspor CSV');
   const exportHtml = h('button', { class: 'btn ghost sm', onclick: () => void exportReportHTML() }, 'Cetak HTML');
   const exportZip = h('button', { class: 'btn ghost sm', onclick: () => void (async () => { const m = await import('./modules/exporter'); await m.downloadZIP(); })() }, 'Backup ZIP');
-  toolbar.append(exportJson, exportCsv, exportHtml, exportZip);
+  const verifyBtn = h('button', { class: 'btn ghost sm', onclick: () => openVerifySheet() }, 'Verifikasi foto');
+  toolbar.append(verifyBtn, exportJson, exportCsv, exportHtml, exportZip);
   const stats = h('div', { class: 'stats', id: 'reportStats' });
   const list = h('div', { class: 'report-list', id: 'reportList' });
   root.append(toolbar, stats, list);
@@ -603,6 +611,11 @@ async function editPhotoNote(p: import('./types').PhotoRecord): Promise<void> {
   rec.note = v;
   const wm = await store.getPhotoBlob(rec, 'wm');
   const orig = await store.getPhotoBlob(rec, 'orig');
+  if (wm) {
+    // Catatan ikut dihitung dalam hash, jadi hitung ulang setelah catatan diubah.
+    const imgHash = await sha256Hex(wm);
+    rec.hash = await computePhotoHashFromImageHash(imgHash, photoRecordToVerificationMeta(rec));
+  }
   await store.savePhoto(rec, wm!, orig);
   await refreshReports();
   toast('Catatan disimpan', 'ok');
@@ -952,6 +965,7 @@ function openDrawer(): void {
   }
   body.append(rowSwitch('Simpan Foto Asli Otomatis', 'saveOriginal'));
   body.append(rowSwitch('Tampilkan Stempel Verifikasi', 'showVerification'));
+  body.append(h('button', { class: 'btn ghost full', onclick: () => { overlay.remove(); openVerifySheet(); } }, 'Verifikasi keaslian foto'));
 
   body.append(sectionTitle('Operator & Proyek'));
   const opName = h('input', { class: 'input', value: store.settings.operatorName, placeholder: 'Nama operator', oninput: (e: Event) => void store.saveSettings({ operatorName: (e.target as HTMLInputElement).value }) }) as HTMLInputElement;
@@ -1529,6 +1543,21 @@ function openTemplatePickerSheet(): void {
   const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
   const sheet = h('div', { class: 'sheet' });
   sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Pilih Templat'));
+  sheet.append(h('div', { class: 'sheet-subtitle' }, 'Paket siap pakai'));
+  const builtinList = h('div', { class: 'preset-list' });
+  for (const b of BUILTIN_TEMPLATES) {
+    const card = h('div', { class: 'preset-card builtin', onclick: async () => {
+      const tpl = JSON.parse(JSON.stringify(b.template)) as TemplateConfig;
+      await store.saveTemplate(tpl);
+      await store.addAudit('template-preset', `Paket template "${b.name}" diterapkan`);
+      camScreen?.refreshOverlay();
+      overlay.remove();
+      toast(`Paket "${b.name}" diterapkan`, 'ok');
+    } }, h('div', { class: 'preset-name' }, b.name), h('div', { class: 'muted small' }, b.description));
+    builtinList.append(card);
+  }
+  sheet.append(builtinList);
+  sheet.append(h('div', { class: 'sheet-subtitle' }, 'Preset lokal'));
   const list = h('div', { class: 'preset-list' });
   const activeCard = h('div', { class: 'preset-card active' }, h('div', { class: 'preset-name' }, store.template.name), h('div', { class: 'muted small' }, 'Template aktif'));
   list.append(activeCard);
@@ -1543,6 +1572,106 @@ function openTemplatePickerSheet(): void {
   }
   const editBtn = h('button', { class: 'btn primary full', onclick: () => { overlay.remove(); openEditTemplateSheet(); } }, 'Edit template');
   sheet.append(list, editBtn);
+  overlay.append(sheet);
+  document.body.append(overlay);
+}
+
+// ---------- riwayat foto ----------
+const historyState = { query: '', date: '' };
+
+function buildHistoryScreen(): HTMLElement {
+  const root = h('section', { class: 'screen', id: 'screen-riwayat' });
+  const bar = h('div', { class: 'history-bar' });
+  const searchInput = h('input', { class: 'input', id: 'histSearch', type: 'search', placeholder: 'Cari kode, tag, alamat, catatan…', value: historyState.query, oninput: (e: Event) => { historyState.query = (e.target as HTMLInputElement).value; void refreshHistory(); } }) as HTMLInputElement;
+  const dateInput = h('input', { class: 'input', id: 'histDate', type: 'date', value: historyState.date, onchange: (e: Event) => { historyState.date = (e.target as HTMLInputElement).value; void refreshHistory(); } }) as HTMLInputElement;
+  const resetBtn = h('button', { class: 'btn ghost sm', onclick: () => { historyState.query = ''; historyState.date = ''; searchInput.value = ''; dateInput.value = ''; void refreshHistory(); } }, 'Reset');
+  const dateRow = h('div', { class: 'history-actions' }, h('span', { class: 'muted small' }, 'Tanggal'), dateInput, resetBtn);
+  bar.append(searchInput, dateRow);
+  const count = h('div', { class: 'stats', id: 'histCount' }, '');
+  const list = h('div', { class: 'photo-grid', id: 'histList' });
+  root.append(bar, count, list);
+  return root;
+}
+
+async function refreshHistory(): Promise<void> {
+  const list = document.getElementById('histList');
+  const count = document.getElementById('histCount');
+  if (!list || !count) return;
+  const photos = await store.listPhotos();
+  const q = historyState.query.trim().toLowerCase();
+  const d = historyState.date;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  const filtered = photos.filter((p) => {
+    if (d && dateKey(p.createdAt) !== d) return false;
+    if (!tokens.length) return true;
+    const hay = [p.code, p.tag ?? '', p.templateName, p.note, p.address, p.createdBy, p.syncMarker].join(' ').toLowerCase();
+    return tokens.every((t) => hay.includes(t));
+  });
+  count.textContent = filtered.length === photos.length ? `${photos.length} foto` : `${filtered.length} dari ${photos.length} foto`;
+  list.innerHTML = '';
+  if (!filtered.length) {
+    list.append(h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, photos.length ? 'Tidak ada foto yang cocok.' : 'Belum ada foto. Ambil foto dari tab Foto.'));
+    return;
+  }
+  for (const p of filtered) {
+    const card = h('div', { class: 'photo-card', onclick: () => openPhotoViewer(p), style: { cursor: 'pointer' } },
+      h('img', { src: p.thumb, alt: p.code, loading: 'lazy' }),
+      h('div', { class: 'photo-meta' },
+        h('strong', null, p.code),
+        h('div', { class: 'muted small' }, new Date(p.createdAt).toLocaleString('id-ID')),
+        p.tag ? h('span', { class: 'tag-chip' }, p.tag) : null,
+        h('div', { class: 'muted small' }, p.templateName),
+        h('div', { class: 'muted small' }, p.address || '—'),
+        p.note ? h('div', { class: 'note' }, p.note) : null
+      )
+    );
+    list.append(card);
+  }
+}
+
+// ---------- verifikasi keaslian file ----------
+const VERIFY_LABEL: Record<VerifyStatus, string> = {
+  asli: 'Asli / Terverifikasi',
+  diubah: 'Tidak cocok — foto diubah',
+  'tanpa-tag': 'Tanpa tag FotoTime',
+  'tag-lama': 'Tidak dapat dipastikan',
+  error: 'Gagal memeriksa',
+};
+
+function renderVerifyResult(container: HTMLElement, res: VerifyResult): void {
+  container.innerHTML = '';
+  const cls = res.status === 'asli' ? 'ok' : res.status === 'diubah' || res.status === 'error' ? 'bad' : 'warn';
+  container.append(
+    h('div', { class: `verify-badge ${cls}` }, VERIFY_LABEL[res.status]),
+    h('div', { class: 'verify-msg' }, res.message)
+  );
+  if (res.fileName) container.append(h('div', { class: 'muted small' }, `File: ${res.fileName}`));
+  if (res.detail.length) {
+    container.append(h('div', { class: 'verify-detail' }, ...res.detail.map((line) => h('div', { class: 'muted small' }, line))));
+  }
+}
+
+function openVerifySheet(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet tall' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Verifikasi Keaslian Foto'));
+  sheet.append(h('p', { class: 'muted small' }, 'Pilih foto JPEG dari galeri HP, misalnya file dari Pictures/FotoTime. Aplikasi memeriksa tag EXIF keaslian dan hash SHA-256. Semua diperiksa di HP ini, tanpa internet.'));
+  const result = h('div', { class: 'verify-result' });
+  const run = async (file: File): Promise<void> => {
+    result.innerHTML = '';
+    result.append(h('div', { class: 'muted' }, 'Memeriksa…'));
+    const res = await verifyJpegFile(file);
+    renderVerifyResult(result, res);
+    await store.addAudit('photo-verify', `Verifikasi file ${file.name}: ${res.status}`);
+  };
+  const input = h('input', { type: 'file', accept: 'image/jpeg,.jpg,.jpeg', style: { display: 'none' }, onchange: (e: Event) => {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (f) void run(f);
+    (e.target as HTMLInputElement).value = '';
+  } }) as HTMLInputElement;
+  const pickBtn = h('button', { class: 'btn primary full', onclick: () => input.click() }, 'Pilih foto dari galeri');
+  const closeBtn = h('button', { class: 'btn ghost full', onclick: () => overlay.remove() }, 'Tutup');
+  sheet.append(pickBtn, input, result, closeBtn);
   overlay.append(sheet);
   document.body.append(overlay);
 }
@@ -1575,7 +1704,25 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
       h('div', { class: 'muted small' }, `SHA-256 ${p.hash}`),
       h('div', { class: 'muted small' }, `Sinkron: ${p.syncMarker} · ${p.mockSuspected ? 'Mock terdeteksi' : 'Non-mock'}`)
     );
-    const actions = h('div', { class: 'btn-row' });
+    const verifyInfo = h('div', { class: 'verify-inline' });
+    const exifBox = h('div', { class: 'verify-box' },
+      h('strong', null, 'Tag EXIF keaslian'),
+      h('div', { class: 'muted small' }, `Kode: ${p.code} · Template: ${p.templateName}`),
+      h('div', { class: 'muted small' }, `Waktu: ${new Date(p.createdAt).toLocaleString('id-ID')}`),
+      h('div', { class: 'muted small' }, `Operator: ${p.createdBy}`),
+      p.lat !== null ? h('div', { class: 'muted small' }, `GPS: ${p.lat.toFixed(6)}, ${p.lon?.toFixed(6)}`) : null,
+      h('div', { class: 'muted small' }, `Status verifikasi: ${p.verified ? 'aktif' : 'nonaktif'}`),
+      verifyInfo
+    );
+    const verifyAppBtn = h('button', { class: 'btn ghost', onclick: async () => {
+      verifyInfo.innerHTML = '';
+      if (!wmBlob) { verifyInfo.append(h('div', { class: 'verify-badge bad' }, 'File foto tidak ditemukan')); return; }
+      const ok = await verifyRecordBlob(p, wmBlob);
+      verifyInfo.append(h('div', { class: `verify-badge ${ok ? 'ok' : 'bad'}` }, ok ? 'Asli · hash data aplikasi cocok' : 'Tidak cocok · data aplikasi berubah'));
+      await store.addAudit('photo-verify', `Verifikasi data ${p.code}: ${ok ? 'cocok' : 'tidak cocok'}`);
+    } }, 'Verifikasi data aplikasi');
+    const verifyGalBtn = h('button', { class: 'btn ghost', onclick: () => { overlay.remove(); openVerifySheet(); } }, 'Cek file galeri');
+    const actions = h('div', { class: 'viewer-actions' });
     let currentBlob: Blob | null = wmBlob;
     const dl = h('button', { class: 'btn ghost', onclick: () => { if (currentBlob) downloadBlob(currentBlob, `${p.code}.jpg`); } }, 'Unduh (dengan template)');
     const dlOrig = p.hasOriginal && origBlob ? h('button', { class: 'btn ghost', onclick: () => { if (origBlob) downloadBlob(origBlob, `${p.code}_asli.jpg`); } }, 'Unduh asli (tanpa template)') : null;
@@ -1594,8 +1741,8 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
     const close = h('button', { class: 'btn ghost', onclick: () => overlay.remove() }, 'Tutup');
     if (dlOrig) actions.append(dlOrig);
     if (toggle) actions.append(toggle);
-    actions.append(dl, del, close);
-    card.append(img, meta, actions);
+    actions.append(verifyAppBtn, verifyGalBtn, dl, del, close);
+    card.append(img, meta, exifBox, actions);
   })();
   overlay.append(card);
   document.body.append(overlay);
