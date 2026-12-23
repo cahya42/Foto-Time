@@ -105,17 +105,21 @@ async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResu
   let origPromise: Promise<Blob | null> = Promise.resolve(null);
   if (settings.saveOriginal) {
     origPromise = (async () => {
-      const origBase = await renderFrame(camera.video, {
-        targetW: dims.w, targetH: dims.h,
-        viewAspect,
-        filter: 'none',
-        mirror: false,
-        zoom: camera.zoom,
-        overlay: undefined,
-      });
-      return encodeJpeg(origBase, 0.95);
+      try {
+        const origBase = await renderFrame(camera.video, {
+          targetW: dims.w, targetH: dims.h,
+          viewAspect,
+          filter: 'none',
+          mirror: false,
+          zoom: camera.zoom,
+          overlay: undefined,
+        });
+        return await encodeJpeg(origBase, 0.95);
+      } catch (e) {
+        console.warn('Gagal menyiapkan foto asli', e);
+        return null;
+      }
     })();
-    origPromise.catch(() => null);
   }
 
   const meta = buildVerificationMeta({
@@ -145,9 +149,9 @@ async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResu
       imageSha256: imgHash, meta,
     };
     const wmGalleryBlob = await addAuthExif(wmBlob, { ...authBase, variant: 'ber-watermark' });
-    const wmSave = saveToGallery(wmGalleryBlob, `${code}.jpg`);
+    const wmSave = saveToGallery(wmGalleryBlob, `${code}.jpg`).catch((e) => { console.warn('Gagal simpan galeri watermark', e); return false; });
     const origSave = origBlob
-      ? addAuthExif(origBlob, { ...authBase, variant: 'asli', imageSha256: origHash }).then((b) => saveToGallery(b, `${code}-asli.jpg`))
+      ? addAuthExif(origBlob, { ...authBase, variant: 'asli', imageSha256: origHash }).then((b) => saveToGallery(b, `${code}-asli.jpg`)).catch((e) => { console.warn('Gagal simpan galeri asli', e); return false; })
       : Promise.resolve(false);
     const [wmOk] = await Promise.all([wmSave, origSave]);
     gallerySaved = wmOk;
@@ -218,7 +222,7 @@ async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<B
       const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' });
       try {
         const blob = await new Promise<Blob>((resolve, reject) => {
-          const timer = window.setTimeout(() => reject(new Error('Encode terlalu lama')), 30000);
+          const timer = window.setTimeout(() => reject(new Error('Encode terlalu lama')), 12000);
           worker.onmessage = (ev: MessageEvent) => {
             window.clearTimeout(timer);
             const d = ev.data as { ok?: boolean; blob?: Blob; error?: string };

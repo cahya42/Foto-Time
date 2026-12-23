@@ -9,7 +9,7 @@ import { setCameraController } from './modules/capture';
 import { capturePhoto } from './modules/capture';
 import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
 import { icon } from './ui/icons';
-import { verifyJpegFile, verifyRecordBlob, type VerifyResult, type VerifyStatus } from './modules/verify-file';
+import { verifyJpegFile, type VerifyResult, type VerifyStatus } from './modules/verify-file';
 import { BUILTIN_TEMPLATES } from './modules/template-presets';
 import { sha256Hex, computePhotoHashFromImageHash, photoRecordToVerificationMeta } from './modules/verification-hash';
 import type { TemplateConfig } from './types';
@@ -1704,24 +1704,6 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
       h('div', { class: 'muted small' }, `SHA-256 ${p.hash}`),
       h('div', { class: 'muted small' }, `Sinkron: ${p.syncMarker} · ${p.mockSuspected ? 'Mock terdeteksi' : 'Non-mock'}`)
     );
-    const verifyInfo = h('div', { class: 'verify-inline' });
-    const exifBox = h('div', { class: 'verify-box' },
-      h('strong', null, 'Tag EXIF keaslian'),
-      h('div', { class: 'muted small' }, `Kode: ${p.code} · Template: ${p.templateName}`),
-      h('div', { class: 'muted small' }, `Waktu: ${new Date(p.createdAt).toLocaleString('id-ID')}`),
-      h('div', { class: 'muted small' }, `Operator: ${p.createdBy}`),
-      p.lat !== null ? h('div', { class: 'muted small' }, `GPS: ${p.lat.toFixed(6)}, ${p.lon?.toFixed(6)}`) : null,
-      h('div', { class: 'muted small' }, `Status verifikasi: ${p.verified ? 'aktif' : 'nonaktif'}`),
-      verifyInfo
-    );
-    const verifyAppBtn = h('button', { class: 'btn ghost', onclick: async () => {
-      verifyInfo.innerHTML = '';
-      if (!wmBlob) { verifyInfo.append(h('div', { class: 'verify-badge bad' }, 'File foto tidak ditemukan')); return; }
-      const ok = await verifyRecordBlob(p, wmBlob);
-      verifyInfo.append(h('div', { class: `verify-badge ${ok ? 'ok' : 'bad'}` }, ok ? 'Asli · hash data aplikasi cocok' : 'Tidak cocok · data aplikasi berubah'));
-      await store.addAudit('photo-verify', `Verifikasi data ${p.code}: ${ok ? 'cocok' : 'tidak cocok'}`);
-    } }, 'Verifikasi data aplikasi');
-    const verifyGalBtn = h('button', { class: 'btn ghost', onclick: () => { overlay.remove(); openVerifySheet(); } }, 'Cek file galeri');
     const actions = h('div', { class: 'viewer-actions' });
     let currentBlob: Blob | null = wmBlob;
     const dl = h('button', { class: 'btn ghost', onclick: () => { if (currentBlob) downloadBlob(currentBlob, `${p.code}.jpg`); } }, 'Unduh (dengan template)');
@@ -1741,8 +1723,8 @@ function openPhotoViewer(p: import('./types').PhotoRecord): void {
     const close = h('button', { class: 'btn ghost', onclick: () => overlay.remove() }, 'Tutup');
     if (dlOrig) actions.append(dlOrig);
     if (toggle) actions.append(toggle);
-    actions.append(verifyAppBtn, verifyGalBtn, dl, del, close);
-    card.append(img, meta, exifBox, actions);
+    actions.append(dl, del, close);
+    card.append(img, meta, actions);
   })();
   overlay.append(card);
   document.body.append(overlay);

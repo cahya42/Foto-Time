@@ -22,6 +22,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.lang.Thread;
 
 @CapacitorPlugin(
     name = "GallerySaver",
@@ -42,25 +43,20 @@ public class GallerySaverPlugin extends Plugin {
             requestPermissionForAlias("storage", call, "storagePermissionCallback");
             return;
         }
-        writeImage(
-            call,
-            base64,
-            call.getString("fileName", "fototime.jpg"),
-            call.getString("mime", "image/jpeg"),
-            call.getString("album", "FotoTime")
-        );
+        final String fileName = call.getString("fileName", "fototime.jpg");
+        final String mime = call.getString("mime", "image/jpeg");
+        final String album = call.getString("album", "FotoTime");
+        new Thread(() -> writeImage(call, base64, fileName, mime, album)).start();
     }
 
     @PermissionCallback
     private void storagePermissionCallback(PluginCall call) {
         if (getPermissionState("storage") == PermissionState.GRANTED) {
-            writeImage(
-                call,
-                call.getString("base64"),
-                call.getString("fileName", "fototime.jpg"),
-                call.getString("mime", "image/jpeg"),
-                call.getString("album", "FotoTime")
-            );
+                final String base64 = call.getString("base64");
+            final String fileName = call.getString("fileName", "fototime.jpg");
+            final String mime = call.getString("mime", "image/jpeg");
+            final String album = call.getString("album", "FotoTime");
+            new Thread(() -> writeImage(call, base64, fileName, mime, album)).start();
         } else {
             call.reject("Izin penyimpanan ditolak");
         }
