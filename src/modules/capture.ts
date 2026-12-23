@@ -1,8 +1,11 @@
 import { store } from './local-storage';
 import { geo as geoService } from '../context';
-import { CameraController, renderFrame, canvasToBlob, targetDims, effectiveRatio } from './camera';
+import { CameraController, renderFrame, canvasToBlob, targetDimsForView } from './camera';
 import { drawOverlay, effectiveAddress, loadImage } from './template-renderer';
 import { sha256Hex, computePhotoHash, makePhotoCode, buildVerificationMeta } from './verification-hash';
+import { saveToGallery } from './gallery-save';
+import { compass } from './compass';
+import { addAuthExif } from './exif';
 import type { PhotoRecord, OverlayData } from '../types';
 
 let _camera: CameraController | null = null;
@@ -20,9 +23,19 @@ export interface CaptureResult {
   record: PhotoRecord;
   blob: Blob;
   originalBlob: Blob | null;
+  gallerySaved?: boolean;
 }
 
 export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureResult> {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('ft-capture-start'));
+  try {
+    return await capturePhotoInner(opts);
+  } finally {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('ft-capture-end'));
+  }
+}
+
+async function capturePhotoInner(opts: CaptureOptions = {}): Promise<CaptureResult> {
   const camera = _camera;
   if (!camera) throw new Error('Kamera belum siap.');
   const settings = store.settings;
@@ -34,76 +47,108 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
   const captureId = `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   await store.kvSet('capture:pending', { id: captureId, startedAt: now.getTime() });
   const code = makePhotoCode(now);
-  // hash placeholder awal (hash akhir dihitung setelah render)
-  const dims = targetDims(effectiveRatio(settings.ratio), settings.resolution);
+  const vr = camera.video.getBoundingClientRect();
+  const viewW = vr.width > 0 && vr.height > 0 ? vr.width : window.innerWidth;
+  const viewH = vr.width > 0 && vr.height > 0 ? vr.height : window.innerHeight;
+  const viewAspect = viewW / viewH;
+  const dims = targetDimsForView(viewW, viewH, settings.resolution);
   const [logoImg, avatarImg] = await Promise.all([
     loadImage(template.elements.logo.dataUrl),
     loadImage(template.elements.nameCard.photo),
   ]);
   const g = geoService.snapshot();
-
-  // mock detection update (heuristik) — geo service sudah melacak repeats
   const mockSuspected = g.mockSuspected;
+  const heading = compass.snapshot().heading;
   const mockReason = g.mockReason;
 
-  // render frame dengan overlay (hash awal kosong -> render overlay tanpa hash penuh)
-  // Hash akhir: render dulu canvas tanpa hash, toBlob, lalu hash blob + metadata (hash field diisi hash akhir → perlu render ulang?)
-  // Solusi: hash awal = kode+metadata tanpa gambar; overlay menampilkan hash pendek. Untuk konsistensi, hitung hash atas blob v1, lalu render ulang overlay dengan hash v1 dan capture ulang → loop 2 pass.
-  // Pass 1: render dengan hash kosong
-  const pass1 = await renderFrame(camera.video, {
+  const mirror = settings.mirrorFront && camera.facing === 'user';
+  const overlayDraw = (hash: string) => (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    const od: OverlayData = {
+      time: now, address: g.address, addressIsManual: template.elements.address.preferManual,
+      lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
+      mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
+      hash, syncMarker: settings.syncMarker, mockSuspected, heading,
+    };
+    drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
+  };
+
+  // 1) Render bingkai dasar sekali saja (video + filter).
+  const baseCanvas = await renderFrame(camera.video, {
     targetW: dims.w, targetH: dims.h,
+    viewAspect,
     filter: cameraFilterCss(settings.filter),
-    mirror: settings.mirrorFront && camera.facing === 'user',
+    mirror,
     zoom: camera.zoom,
-    overlay: (ctx, w, h) => {
-      const od: OverlayData = {
-        time: now, address: g.address, addressIsManual: template.elements.address.preferManual,
-        lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-        mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
-        hash: '', syncMarker: settings.syncMarker, mockSuspected,
-      };
-      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
-    },
+    overlay: undefined,
   });
-  const blob1 = await canvasToBlob(pass1, 'image/jpeg', 0.92);
+
+  // 2) Hash awal untuk ditampilkan di stempel verifikasi (dari piksel bingkai dasar).
+  let hash1 = '';
+  try {
+    const bctx = baseCanvas.getContext('2d');
+    if (bctx) {
+      const px = bctx.getImageData(0, 0, baseCanvas.width, baseCanvas.height);
+      hash1 = await sha256Hex(new Uint8Array(px.data.buffer));
+    }
+  } catch { /* hash tampilan opsional */ }
+  if (!hash1) hash1 = await sha256Hex(`${code}:${now.getTime()}`);
+
+  // 3) Foto ber-watermark: salin bingkai dasar + gambar template (satu kali encode di jalur utama).
+  const wmCanvas = cloneCanvas(baseCanvas);
+  const wctx = wmCanvas.getContext('2d');
+  if (wctx) {
+    try { overlayDraw(hash1)(wctx, wmCanvas.width, wmCanvas.height); } catch (e) { console.warn('overlay gagal', e); }
+  }
+  const wmBlob = await encodeJpeg(wmCanvas, 0.92);
+
+  // 4) Foto asli: encode di worker (paralel) bila didukung.
+  let origPromise: Promise<Blob | null> = Promise.resolve(null);
+  if (settings.saveOriginal) {
+    origPromise = (async () => {
+      const origBase = await renderFrame(camera.video, {
+        targetW: dims.w, targetH: dims.h,
+        viewAspect,
+        filter: 'none',
+        mirror: false,
+        zoom: camera.zoom,
+        overlay: undefined,
+      });
+      return encodeJpeg(origBase, 0.95);
+    })();
+    origPromise.catch(() => null);
+  }
+
   const meta = buildVerificationMeta({
     code, createdAt: now.getTime(), lat: g.lat, lon: g.lon, accuracy: g.accuracy,
     altitude: g.altitude, address: effectiveAddress(template, { address: g.address, lat: g.lat, lon: g.lon }),
     syncMarker: settings.syncMarker, mockSuspected, mockReason, templateName: template.name,
     note: opts.note ?? settings.pendingNote,
   });
-  const hash1 = await computePhotoHash(blob1, meta);
-
-  // Pass 2: render ulang dengan hash final
-  const pass2 = await renderFrame(camera.video, {
-    targetW: dims.w, targetH: dims.h,
-    filter: cameraFilterCss(settings.filter),
-    mirror: settings.mirrorFront && camera.facing === 'user',
-    zoom: camera.zoom,
-    overlay: (ctx, w, h) => {
-      const od: OverlayData = {
-        time: now, address: g.address, addressIsManual: template.elements.address.preferManual,
-        lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
-        mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
-        hash: hash1, syncMarker: settings.syncMarker, mockSuspected,
-      };
-      drawOverlay(ctx, w, h, template, od, settings.verifyPhoto && settings.showVerification, settings.templateOrientation);
-    },
-  });
-  const wmBlob = await canvasToBlob(pass2, 'image/jpeg', 0.92);
   const finalHash = await computePhotoHash(wmBlob, meta);
 
-  // Original (tanpa watermark)
-  let origBlob: Blob | null = null;
-  if (settings.saveOriginal) {
-    const origCanvas = await renderFrame(camera.video, {
-      targetW: dims.w, targetH: dims.h,
-      filter: 'none',
-      mirror: false,
-      zoom: camera.zoom,
-      overlay: undefined,
-    });
-    origBlob = await canvasToBlob(origCanvas, 'image/jpeg', 0.95);
+  const origBlob = await origPromise;
+  const origHash = origBlob ? await sha256Hex(origBlob) : '';
+
+  // 5) Foto untuk galeri HP diberi tag keaslian (EXIF): kode, SHA-256, GPS, kompas, waktu.
+  let gallerySaved = false;
+  if (settings.photoDest === 'gallery') {
+    const authBase = {
+      code, createdAt: now, templateName: template.name,
+      operatorName: settings.operatorName, deviceId: settings.deviceId,
+      lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy,
+      heading,
+      address: effectiveAddress(template, { address: g.address, lat: g.lat, lon: g.lon }),
+      syncMarker: settings.syncMarker, mockSuspected,
+      verified: settings.verifyPhoto && settings.showVerification,
+      sha256: finalHash, originalSha256: origHash,
+    };
+    const wmGalleryBlob = await addAuthExif(wmBlob, { ...authBase, variant: 'ber-watermark' });
+    const wmSave = saveToGallery(wmGalleryBlob, `${code}.jpg`);
+    const origSave = origBlob
+      ? addAuthExif(origBlob, { ...authBase, variant: 'asli' }).then((b) => saveToGallery(b, `${code}-asli.jpg`))
+      : Promise.resolve(false);
+    const [wmOk] = await Promise.all([wmSave, origSave]);
+    gallerySaved = wmOk;
   }
 
   const thumb = await makeThumb(wmBlob, 200);
@@ -121,7 +166,7 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
     hasOriginal: !!origBlob,
     origSize: origBlob?.size ?? 0,
     hash: finalHash,
-    origHash: origBlob ? await sha256Hex(origBlob) : '',
+    origHash,
     lat: g.lat,
     lon: g.lon,
     accuracy: g.accuracy,
@@ -150,7 +195,48 @@ export async function capturePhoto(opts: CaptureOptions = {}): Promise<CaptureRe
   // clear pending note after capture
   if (settings.pendingNote) await store.saveSettings({ pendingNote: '' });
 
-  return { record, blob: wmBlob, originalBlob: origBlob };
+  return { record, blob: wmBlob, originalBlob: origBlob, gallerySaved };
+}
+
+function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = src.width;
+  c.height = src.height;
+  const ctx = c.getContext('2d');
+  if (ctx) ctx.drawImage(src, 0, 0);
+  return c;
+}
+
+// Encode JPEG di worker OffscreenCanvas. Fallback ke canvas biasa.
+async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  try {
+    if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined' && 'convertToBlob' in OffscreenCanvas.prototype) {
+      const bitmap = await createImageBitmap(canvas);
+      const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' });
+      try {
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error('Encode terlalu lama')), 30000);
+          worker.onmessage = (ev: MessageEvent) => {
+            window.clearTimeout(timer);
+            const d = ev.data as { ok?: boolean; blob?: Blob; error?: string };
+            if (d.ok && d.blob) resolve(d.blob);
+            else reject(new Error(d.error || 'Encode gagal'));
+          };
+          worker.onerror = () => {
+            window.clearTimeout(timer);
+            reject(new Error('Worker encode gagal'));
+          };
+          worker.postMessage({ bitmap, quality, mime: 'image/jpeg' }, [bitmap]);
+        });
+        return blob;
+      } finally {
+        worker.terminate();
+      }
+    }
+  } catch (e) {
+    console.warn('Encode worker gagal, pakai jalur utama', e);
+  }
+  return canvasToBlob(canvas, 'image/jpeg', quality);
 }
 
 function cameraFilterCss(f: string): string {

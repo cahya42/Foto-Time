@@ -66,12 +66,21 @@ export function targetDims(ratio: PhotoRatio, resolution: PhotoResolution): { w:
   return { w: short, h: long };
 }
 
+// Dimensi foto mengikuti bentuk layar pratinjau; sisi pendek mengikuti pilihan resolusi.
+export function targetDimsForView(viewW: number, viewH: number, resolution: PhotoResolution): { w: number; h: number } {
+  const short = Number(resolution) || 1080;
+  const aspect = viewW > 0 && viewH > 0 ? viewW / viewH : 9 / 16;
+  if (aspect >= 1) return { w: Math.round(short * aspect), h: short };
+  return { w: short, h: Math.round(short / aspect) };
+}
+
 export interface CaptureOptions {
   targetW: number;
   targetH: number;
   filter: string;
   mirror: boolean;
   zoom: number;
+  viewAspect?: number;
   overlay?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
   quality?: number;
 }
@@ -89,7 +98,19 @@ export async function renderFrame(video: HTMLVideoElement, opts: CaptureOptions)
   const sourceAspect = vw / vh;
   let sw = vw;
   let sh = vh;
-  if (sourceAspect > targetAspect) {
+  const viewAspect = opts.viewAspect && opts.viewAspect > 0 ? opts.viewAspect : 0;
+  if (viewAspect) {
+    // Pratinjau penuh layar (object-fit: cover). Foto mengambil seluruh area yang terlihat di layar.
+    if (sourceAspect > viewAspect) {
+      sh = vh;
+      sw = vh * viewAspect;
+    } else {
+      sw = vw;
+      sh = vw / viewAspect;
+    }
+    sw = Math.max(1, Math.round(Math.min(sw, vw)));
+    sh = Math.max(1, Math.round(Math.min(sh, vh)));
+  } else if (sourceAspect > targetAspect) {
     sh = vh;
     sw = Math.round(vh * targetAspect);
   } else {

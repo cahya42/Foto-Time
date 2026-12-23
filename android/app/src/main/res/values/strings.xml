@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FotoTime</string>
+    <string name="title_activity_main">FotoTime</string>
+    <string name="package_name">com.fototime.app</string>
+    <string name="custom_url_scheme">com.fototime.app</string>
+</resources>

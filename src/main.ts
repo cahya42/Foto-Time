@@ -1,7 +1,10 @@
 import { h, toast, confirmDialog, promptDialog, downloadBlob } from './core/dom';
+import { Capacitor } from '@capacitor/core';
+import { canSaveToGallery } from './modules/gallery-save';
+import { compass } from './modules/compass';
 import { store } from './context';
 import { geo } from './context';
-import { CameraController, ratioParts, effectiveRatio } from './modules/camera';
+import { CameraController } from './modules/camera';
 import { setCameraController } from './modules/capture';
 import { capturePhoto } from './modules/capture';
 import { drawOverlay, effectiveAddress, loadImage } from './modules/template-renderer';
@@ -195,14 +198,16 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   const side = h('div', { class: 'cam-side' });
   const zoom1 = h('button', { class: 'chip active', onclick: () => setZoom(1) }, '1.0x');
   const zoom2 = h('button', { class: 'chip', onclick: () => setZoom(2) }, '2x');
+  const resChip = h('button', { class: 'chip', title: 'Resolusi foto', onclick: () => cycleResolution() }, `${store.settings.resolution}p`);
+  const flipBtn = h('button', { class: 'sidebtn', id: 'flipCamBtn', title: 'Ganti kamera depan/belakang', onclick: () => void flipCamera() }, icon('flip', 20));
   const editQuickBtn = h('button', { class: 'sidebtn', title: 'Edit Cepat', onclick: () => openEditQuick() }, icon('edit', 20));
-  const gpsBtn = h('button', { class: 'sidebtn', title: 'Cek lokasi GPS', onclick: () => void refreshGps() }, icon('gps', 20));
-  side.append(zoom1, zoom2, editQuickBtn, gpsBtn);
+  const gpsBtn = h('button', { class: 'sidebtn', title: 'Akurasi lokasi GPS', onclick: () => openLocationSheet() }, icon('gps', 20));
+  side.append(zoom1, zoom2, resChip, flipBtn, editQuickBtn, gpsBtn);
 
   const bottom = h('div', { class: 'cam-bottom' });
-  const thumbBtn = h('button', { class: 'thumb-btn', id: 'localThumb', onclick: () => openGallery() });
+  const thumbBtn = h('button', { class: 'thumb-btn', id: 'localThumb', title: 'Preview foto terakhir', onclick: () => void openLastPhotoPreview() });
   const thumbImg = h('img', { id: 'localThumbImg', alt: 'Foto terakhir' });
-  const thumbLabel = h('span', null, 'Foto Lokal');
+  const thumbLabel = h('span', null, 'Preview');
   thumbBtn.append(thumbImg, thumbLabel);
 
   const shutter = h('button', { class: 'shutter', id: 'shutterBtn', onclick: () => { if (shutterMoved) { shutterMoved = false; return; } void handleShutter(); } });
@@ -312,7 +317,10 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
 
   bottom.append(thumbBtn, tplBtn);
   viewport.append(shutter);
-  viewport.append(frame, gridEl, flashEl, msgEl, side, startCamBtn, camHelp);
+  viewport.append(frame, gridEl, flashEl, msgEl, side);
+  // Di aplikasi Android izin kamera sudah diatur sistem; tombol "Aktifkan kamera" dan checklist tidak perlu.
+  const isNativeApp = Capacitor.isNativePlatform();
+  if (!isNativeApp) viewport.append(startCamBtn, camHelp);
   const syncStartCamBtn = () => {
     startCamBtn.style.display = camera.isRunning ? 'none' : 'block';
     camHelp.style.display = camera.isRunning ? 'none' : 'block';
@@ -322,12 +330,30 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
   syncStartCamBtn();
   const countdownEl = h('div', { class: 'countdown', id: 'countdown' });
   viewport.append(countdownEl);
-  const gpsChip = h('div', { class: 'gps-chip', id: 'gpsChip' }, 'Lokasi: mencari…');
-  viewport.append(gpsChip);
+
+  // Kompas (sensor Android): teks menunjukkan arah hadap.
+  const compassText = h('span', { class: 'compass-text' }, '—');
+  const compassChip = h('div', { class: 'compass-chip', id: 'compassChip', title: 'Arah kompas (Utara = 0°)' }, compassText);
+  viewport.append(compassChip);
+  const cardinalName = (deg: number): string => {
+    const dirs = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL'];
+    return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+  };
+  let compassOverlayReady = false;
+  let lastCompassOverlay = 0;
+  compass.subscribe((s) => {
+    const warn = s.accuracy === 'unreliable' || s.accuracy === 'low' ? ' ⚠' : '';
+    compassText.textContent = `${cardinalName(s.heading)} ${Math.round(s.heading)}°${warn}`;
+    if (compassOverlayReady) {
+      const t = performance.now();
+      if (t - lastCompassOverlay > 300) { lastCompassOverlay = t; refreshOverlay(); }
+    }
+  });
+  { const g0 = geo.snapshot(); compass.updateLocation(g0.lat, g0.lon, g0.altitude); }
   root.append(viewport, bottom);
 
   camera.addEventListener('change', () => { updateCamMsg(); syncMirrorClass(); refreshOverlay(); updateShutterVisibility(); });
-  geo.addEventListener('change', () => { updateGpsChip(); refreshOverlay(); updateTplMini(); });
+  geo.addEventListener('change', () => { const gs = geo.snapshot(); compass.updateLocation(gs.lat, gs.lon, gs.altitude); refreshOverlay(); updateTplMini(); });
 
   function syncMirrorClass(): void {
     camera.video.classList.toggle('mirrored', store.settings.mirrorFront && camera.facing === 'user');
@@ -348,43 +374,40 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     gridEl.classList.toggle('show', store.settings.grid);
   }
 
-  function updateGpsChip(): void {
-    const s = geo.snapshot();
-    let text = 'Lokasi: mencari…';
-    if (s.status === 'ok' && s.lat !== null) text = `Lokasi: ${s.address ? s.address.slice(0, 90) : s.lat.toFixed(4) + ', ' + s.lon?.toFixed(4)}${s.mockSuspected ? ' ⚠' : ''}`;
-    else if (s.status === 'error') text = `Lokasi: ${s.error}`;
-    else if (s.status === 'unavailable') text = 'Lokasi: tidak tersedia';
-    gpsChip.textContent = text;
+  function syncResChip(): void {
+    resChip.textContent = `${store.settings.resolution}p`;
+  }
+  async function cycleResolution(): Promise<void> {
+    const order = ['720', '1080', '1440'] as const;
+    const i = order.indexOf(store.settings.resolution as '720' | '1080' | '1440');
+    const next = order[(i + 1) % order.length];
+    await store.saveSettings({ resolution: next });
+    syncResChip();
+    toast(`Resolusi foto: ${next} px`, 'info');
+    refreshOverlay();
   }
 
   function layoutOverlay(): void {
+    // Kanvas template dan foto hasil memenuhi seluruh layar (sama dengan pratinjau kamera).
     const vRect = viewport.getBoundingClientRect();
-    const [rw, rh] = ratioParts(effectiveRatio(store.settings.ratio));
-    const targetAspect = (rw || 1) / (rh || 1);
-    const viewAspect = vRect.width / vRect.height;
-    let bw = vRect.width; let bh = vRect.height;
-    if (viewAspect > targetAspect) { bh = vRect.height; bw = bh * targetAspect; }
-    else { bw = vRect.width; bh = bw / targetAspect; }
-    const left = (vRect.width - bw) / 2;
-    const top = (vRect.height - bh) / 2;
-    if (camFrame) {
-      camFrame.style.left = left + 'px';
-      camFrame.style.top = top + 'px';
-      camFrame.style.width = bw + 'px';
-      camFrame.style.height = bh + 'px';
-    }
+    const vw = vRect.width; const vh = vRect.height;
     overlayCanvas.style.left = '0px';
     overlayCanvas.style.top = '0px';
-    overlayCanvas.style.width = bw + 'px';
-    overlayCanvas.style.height = bh + 'px';
+    overlayCanvas.style.width = vw + 'px';
+    overlayCanvas.style.height = vh + 'px';
     const dpr = window.devicePixelRatio || 1;
-    overlayCanvas.width = Math.round(bw * dpr);
-    overlayCanvas.height = Math.round(bh * dpr);
+    overlayCanvas.width = Math.round(vw * dpr);
+    overlayCanvas.height = Math.round(vh * dpr);
   }
 
   let overlayRefreshTimer: number | null = null;
   let overlayRefreshPending = false;
+  let capturingNow = false;
+  window.addEventListener('ft-capture-start', () => { capturingNow = true; });
+  window.addEventListener('ft-capture-end', () => { capturingNow = false; refreshOverlay(); });
   function refreshOverlayNow(): void {
+    if (capturingNow) return;
+    syncResChip();
     const tpl = store.template;
     const now = new Date();
     const code = `FT-${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}-${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}${String(now.getSeconds()).padStart(2,'0')}-PREV`;
@@ -402,6 +425,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
         lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
         mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
         hash: verifyOn ? 'pratinjau' : '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
+        heading: compass.snapshot().heading,
       };
       drawOverlay(ctx, cw, ch, tpl, od, verifyOn && store.settings.showVerification, store.settings.templateOrientation);
     });
@@ -431,6 +455,8 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     so?.addEventListener?.('change', refreshOnOrientation);
   } catch { /* ignore */ }
   window.addEventListener('pageshow', refreshOnOrientation);
+  layoutOverlay();
+  compassOverlayReady = true;
 
   async function updateThumb(): Promise<void> {
     const photos = await store.listPhotos();
@@ -474,7 +500,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
     if (store.settings.shutterSound) camera.playShutter();
     try {
       const res = await capturePhoto({ kind: 'foto', note: store.settings.pendingNote });
-      toast(`Foto tersimpan: ${res.record.code}`, 'ok');
+      toast(`Foto tersimpan: ${res.record.code}${res.gallerySaved ? ' (Galeri HP)' : ''}`, 'ok');
       void updateThumb();
     } catch (e) {
       toast(`Gagal menyimpan foto: ${(e as Error).message}`, 'warn');
@@ -492,7 +518,7 @@ function buildCameraScreen(): { root: HTMLElement; refreshOverlay: () => void } 
 
   // initial
   updateCamMsg();
-  updateGpsChip();
+  syncResChip();
   syncMirrorClass();
 
   return { root, refreshOverlay };
@@ -655,6 +681,7 @@ async function toggleRecording(): Promise<void> {
               lat: g.lat, lon: g.lon, altitude: g.altitude, accuracy: g.accuracy, weather: g.weather,
               mapImage: g.mapImage, logoImg, avatarImg, photoCode: code,
               hash: '', syncMarker: store.settings.syncMarker, mockSuspected: g.mockSuspected,
+              heading: compass.snapshot().heading,
             };
             drawOverlay(ctx, w, h, tpl, od, false, store.settings.templateOrientation);
           } : null,
@@ -911,7 +938,6 @@ function openDrawer(): void {
   const body = h('div', { class: 'drawer-body' });
 
   body.append(sectionTitle('Kamera'));
-  body.append(rowSelect('Rasio foto', 'ratio', [['3:4', '3:4 (Potret)'], ['4:3', '4:3 (Lanskap)'], ['1:1', '1:1'], ['9:16', '9:16'], ['16:9', '16:9']]));
   body.append(rowSelect('Timer', 'timer', [['0', 'Nonaktif'], ['3', '3 detik'], ['5', '5 detik'], ['10', '10 detik']]));
   body.append(rowSelect('Filter', 'filter', [['none', 'Normal'], ['cerah', 'Cerah'], ['kontras', 'Kontras'], ['hangat', 'Hangat'], ['dingin', 'Dingin'], ['kecantikan', 'Kecantikan']]));
   body.append(rowSelect('Resolusi', 'resolution', [['720', '720 px'], ['1080', '1080 px'], ['1440', '1440 px']]));
@@ -921,6 +947,9 @@ function openDrawer(): void {
   body.append(rowSelect('Orientasi Template', 'templateOrientation', [['auto', 'Otomatis'], ['portrait', 'Potret'], ['landscape', 'Lanskap']]));
 
   body.append(sectionTitle('Penyimpanan & Verifikasi'));
+  if (canSaveToGallery()) {
+    body.append(rowSelect('Simpan foto ke', 'photoDest', [['gallery', 'Aplikasi + Galeri HP'], ['app', 'Aplikasi saja']]));
+  }
   body.append(rowSwitch('Simpan Foto Asli Otomatis', 'saveOriginal'));
   body.append(rowSwitch('Tampilkan Stempel Verifikasi', 'showVerification'));
 
@@ -1044,6 +1073,163 @@ async function refreshGps(): Promise<void> {
   toast('Memperbarui lokasi GPS…', 'info');
 }
 
+function formatCoord(v: number | null): string {
+  return v === null ? '—' : v.toFixed(6);
+}
+
+function openLocationSheet(): void {
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet tall' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Akurasi Lokasi'));
+
+  const info = h('div', { class: 'loc-info' });
+  const updateInfo = () => {
+    const s = geo.snapshot();
+    info.innerHTML = '';
+    info.append(
+      h('div', null, `Status: ${s.status}`),
+      h('div', null, `Lat: ${formatCoord(s.lat)}  Lon: ${formatCoord(s.lon)}`),
+      h('div', null, `Akurasi: ${s.accuracy !== null ? `±${Math.round(s.accuracy)} m` : '—'}`),
+      h('div', null, `Alamat: ${s.address || '—'}`),
+      s.mockSuspected ? h('div', { style: { color: '#f59e0b' } }, `Peringatan: ${s.mockReason || 'mock suspected'}`) : h('div', null)
+    );
+  };
+  updateInfo();
+  const off = () => updateInfo();
+  geo.addEventListener('change', off);
+
+  const btnRow = h('div', { class: 'btn-row' });
+  const refreshBtn = h('button', { class: 'btn ghost', onclick: () => { void refreshGps(); } }, 'Perbarui GPS');
+  const avgBtn = h('button', { class: 'btn ghost', onclick: async () => {
+    avgBtn.disabled = true;
+    avgBtn.textContent = 'Menghitung…';
+    try { await geo.averagePosition(5); toast('Rata-rata pembacaan GPS selesai', 'ok'); }
+    catch (e) { toast(`Gagal: ${(e as Error).message}`, 'warn'); }
+    avgBtn.disabled = false;
+    avgBtn.textContent = 'Rata-rata 5 pembacaan';
+  } }, 'Rata-rata 5 pembacaan');
+  const pinBtn = h('button', { class: 'btn primary', onclick: () => { overlay.remove(); openMapPickerSheet(); } }, 'Pin manual di peta');
+  btnRow.append(refreshBtn, avgBtn, pinBtn);
+
+  const note = h('div', { class: 'muted small' }, 'Rata-rata beberapa pembacaan GPS dapat meningkatkan akurasi. Pin manual dipakai jika geocoder kurang lengkap.');
+
+  sheet.append(info, btnRow, note);
+  const closeBtn = h('button', { class: 'btn primary full', onclick: () => overlay.remove(), style: { marginTop: '12px' } }, 'Selesai');
+  sheet.append(closeBtn);
+  overlay.append(sheet);
+  document.body.append(overlay);
+}
+
+function pixelToLatLng(x: number, y: number, w: number, h: number, centerLat: number, centerLon: number, zoom: number): { lat: number; lon: number } {
+  const n = 2 ** zoom;
+  const world = 256 * n;
+  const latRad = (centerLat * Math.PI) / 180;
+  const cx = ((centerLon + 180) / 360) * world;
+  const cy = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * world;
+  const left = cx - w / 2;
+  const top = cy - h / 2;
+  const wx = left + x;
+  const wy = top + y;
+  const lon = (wx / world) * 360 - 180;
+  const lat = (180 / Math.PI) * Math.atan(Math.sinh(Math.PI * (1 - (2 * wy) / world)));
+  return { lat, lon };
+}
+
+async function renderPickerMap(canvas: HTMLCanvasElement, centerLat: number, centerLon: number, markerLat: number, markerLon: number, zoom: number): Promise<void> {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width; const H = canvas.height;
+  ctx.fillStyle = '#1f2937'; ctx.fillRect(0, 0, W, H);
+  const n = 2 ** zoom;
+  const world = 256 * n;
+  const latRad = (centerLat * Math.PI) / 180;
+  const cx = ((centerLon + 180) / 360) * world;
+  const cy = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * world;
+  const left = cx - W / 2;
+  const top = cy - H / 2;
+  const tx0 = Math.floor(left / 256);
+  const ty0 = Math.floor(top / 256);
+  const tx1 = Math.floor((left + W) / 256);
+  const ty1 = Math.floor((top + H) / 256);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      if (ty < 0 || ty >= n) continue;
+      const img = await geo.getTile(zoom, tx, ty);
+      const dx = tx * 256 - left;
+      const dy = ty * 256 - top;
+      if (img) ctx.drawImage(img, dx, dy, 256, 256);
+      else { ctx.fillStyle = '#334155'; ctx.fillRect(dx, dy, 256, 256); }
+    }
+  }
+  // marker
+  const mLatRad = (markerLat * Math.PI) / 180;
+  const mx = ((markerLon + 180) / 360) * world;
+  const my = ((1 - Math.log(Math.tan(mLatRad) + 1 / Math.cos(mLatRad)) / Math.PI) / 2) * world;
+  const px = mx - left; const py = my - top;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(251,191,36,.6)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.moveTo(0, py); ctx.lineTo(W, py); ctx.stroke();
+  ctx.fillStyle = 'rgba(15,23,42,.75)'; ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(px, py, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.font = '10px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,.7)';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+  ctx.fillText('© OpenStreetMap contributors', 6, H - 4);
+}
+
+function openMapPickerSheet(): void {
+  const s0 = geo.snapshot();
+  let centerLat = s0.lat ?? -6.2;
+  let centerLon = s0.lon ?? 106.816666;
+  let markerLat = centerLat;
+  let markerLon = centerLon;
+  let zoom = 16;
+
+  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
+  const sheet = h('div', { class: 'sheet tall' });
+  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Pin Manual di Peta'));
+
+  const canvas = h('canvas', { width: 320, height: 320, style: { width: '100%', maxWidth: '360px', height: '320px', borderRadius: '10px', touchAction: 'none', cursor: 'crosshair', background: '#1f2937' } }) as HTMLCanvasElement;
+  const coordText = h('div', { class: 'muted small' }, `Lat: ${markerLat.toFixed(6)}, Lon: ${markerLon.toFixed(6)}`);
+  const zoomRow = h('div', { class: 'btn-row' });
+  const zOut = h('button', { class: 'btn ghost sm', onclick: () => { zoom = Math.max(12, zoom - 1); void renderPickerMap(canvas, centerLat, centerLon, markerLat, markerLon, zoom); } }, '−');
+  const zIn = h('button', { class: 'btn ghost sm', onclick: () => { zoom = Math.min(19, zoom + 1); void renderPickerMap(canvas, centerLat, centerLon, markerLat, markerLon, zoom); } }, '+');
+  const resetBtn = h('button', { class: 'btn ghost sm', onclick: () => {
+    const s = geo.snapshot();
+    centerLat = s.lat ?? centerLat; centerLon = s.lon ?? centerLon; markerLat = centerLat; markerLon = centerLon;
+    coordText.textContent = `Lat: ${markerLat.toFixed(6)}, Lon: ${markerLon.toFixed(6)}`;
+    void renderPickerMap(canvas, centerLat, centerLon, markerLat, markerLon, zoom);
+  } }, 'Posisi GPS');
+  zoomRow.append(zOut, zIn, resetBtn);
+
+  canvas.addEventListener('click', (e: MouseEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const ll = pixelToLatLng(x, y, canvas.width, canvas.height, centerLat, centerLon, zoom);
+    centerLat = ll.lat; centerLon = ll.lon; markerLat = ll.lat; markerLon = ll.lon;
+    coordText.textContent = `Lat: ${markerLat.toFixed(6)}, Lon: ${markerLon.toFixed(6)}`;
+    void renderPickerMap(canvas, centerLat, centerLon, markerLat, markerLon, zoom);
+  });
+
+  const btnRow = h('div', { class: 'btn-row' });
+  const applyBtn = h('button', { class: 'btn primary', onclick: () => {
+    geo.setManualPosition(markerLat, markerLon);
+    toast('Posisi manual diterapkan', 'ok');
+    overlay.remove();
+  } }, 'Gunakan posisi ini');
+  const cancelBtn = h('button', { class: 'btn ghost', onclick: () => overlay.remove() }, 'Batal');
+  btnRow.append(applyBtn, cancelBtn);
+
+  sheet.append(canvas, coordText, zoomRow, btnRow,
+    h('div', { class: 'muted small' }, 'Ketuk peta untuk memilih lokasi. Gunakan tombol +/− untuk zoom.'));
+  overlay.append(sheet);
+  document.body.append(overlay);
+  void renderPickerMap(canvas, centerLat, centerLon, markerLat, markerLon, zoom);
+}
+
 // ---------- edit quick ----------
 function openEditQuickSheet(): void {
   const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
@@ -1053,7 +1239,8 @@ function openEditQuickSheet(): void {
 
   const togStyled = makeToggle('Teks Bergaya', tpl.elements.styledText.enabled, (v) => { tpl.elements.styledText.enabled = v; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); });
   const togTag = makeToggle('Tag / Kode', tpl.elements.tag.enabled, (v) => { tpl.elements.tag.enabled = v; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); });
-  sheet.append(togStyled, togTag);
+  const togCompass = makeToggle('Kompas', !!tpl.elements.compass?.enabled, (v) => { tpl.elements.compass = { enabled: v }; void store.saveTemplate(tpl); camScreen?.refreshOverlay(); });
+  sheet.append(togStyled, togTag, togCompass);
 
   const noteInput = h('textarea', { class: 'input', rows: 2, placeholder: 'Catatan singkat untuk foto berikutnya…' }) as HTMLTextAreaElement;
   noteInput.value = store.settings.pendingNote;
@@ -1225,6 +1412,7 @@ function openEditTemplateSheet(): void {
   function rebuild(): void {
     els.innerHTML = '';
     const E = tpl.elements;
+    if (!E.compass) E.compass = { enabled: true };
     const item = (key: string, label: string, fields: HTMLElement | HTMLElement[] | null) => {
       const row = h('div', { class: 'tpl-element' });
       const head = h('div', { class: 'tpl-element-head' });
@@ -1322,6 +1510,7 @@ function openEditTemplateSheet(): void {
     item('coords', 'Koordinat GPS', null);
     item('weather', 'Cuaca', null);
     item('map', 'Peta mini', null);
+    item('compass', 'Kompas arah', null);
     item('altitude', 'Ketinggian / elevasi', null);
     item('photoCode', 'Kode Foto / stempel verifikasi', null);
   }
@@ -1358,29 +1547,14 @@ function openTemplatePickerSheet(): void {
   document.body.append(overlay);
 }
 
-// ---------- gallery ----------
-function openGallery(): void {
-  const overlay = h('div', { class: 'sheet-backdrop', onclick: (e: MouseEvent) => { if (e.target === overlay) overlay.remove(); } });
-  const sheet = h('div', { class: 'sheet tall' });
-  sheet.append(h('div', { class: 'sheet-handle' }), h('h3', { class: 'sheet-title' }, 'Foto Lokal'));
-  const grid = h('div', { class: 'photo-grid' });
-  sheet.append(grid);
-  overlay.append(sheet);
-  document.body.append(overlay);
-  void (async () => {
-    const photos = await store.listPhotos();
-    if (photos.length === 0) { grid.append(h('div', { class: 'empty' }, 'Belum ada foto.')); return; }
-    for (const p of photos) {
-      const blob = await store.getPhotoBlob(p, 'wm');
-      const url = blob ? URL.createObjectURL(blob) : '';
-      const card = h('div', { class: 'photo-card' });
-      const img = h('img', { src: url, alt: p.code }) as HTMLImageElement;
-      img.addEventListener('click', () => openPhotoViewer(p));
-      const meta = h('div', { class: 'photo-meta' }, h('strong', null, p.code), h('div', { class: 'muted small' }, new Date(p.createdAt).toLocaleString('id-ID')), p.hasOriginal ? h('div', { class: 'muted small' }, 'Asli (tanpa template) tersedia') : null);
-      card.append(img, meta);
-      grid.append(card);
-    }
-  })();
+// ---------- preview foto terakhir ----------
+async function openLastPhotoPreview(): Promise<void> {
+  const photos = await store.listPhotos();
+  if (!photos.length) {
+    toast('Belum ada foto tersimpan.', 'info');
+    return;
+  }
+  openPhotoViewer(photos[0]);
 }
 
 function openPhotoViewer(p: import('./types').PhotoRecord): void {
@@ -1549,6 +1723,28 @@ function stopVoiceShutter(): void {
   voiceRecognition = null;
 }
 
+// Tombol back Android: tutup panel, kembali ke beranda (tab Foto), lalu kecilkan aplikasi.
+async function initAndroidBack(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const { App } = await import('@capacitor/app');
+    await App.addListener('backButton', () => {
+      const overlays = document.querySelectorAll<HTMLElement>('.drawer-backdrop, .sheet-backdrop, .modal-backdrop');
+      if (overlays.length) {
+        overlays[overlays.length - 1].remove();
+        updateShutterVisibility();
+        return;
+      }
+      if (activeTab !== 'foto') {
+        window.history.replaceState({ tab: 'foto' }, '', window.location.href);
+        switchTab('foto');
+        return;
+      }
+      void App.minimizeApp();
+    });
+  } catch { /* plugin tidak tersedia */ }
+}
+
 async function bootstrap(): Promise<void> {
   await store.init();
   await geo.init();
@@ -1568,6 +1764,7 @@ async function bootstrap(): Promise<void> {
   stage.append(camScreen.root);
   window.history.replaceState({ tab: 'foto' }, '', window.location.href);
   switchTab('foto');
+  void initAndroidBack();
   geo.start();
   const enableOri = () => { geo.enableOrientation(); };
   window.addEventListener('click', enableOri, { once: true });

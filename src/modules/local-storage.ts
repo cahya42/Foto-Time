@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   timer: 0,
   filter: 'none',
   resolution: '1080',
+  photoDest: 'gallery',
   mirrorFront: true,
   grid: false,
   shutterSound: true,
@@ -49,6 +50,7 @@ export const DEFAULT_TEMPLATE: TemplateConfig = {
     coords: { enabled: true },
     weather: { enabled: true },
     map: { enabled: true },
+    compass: { enabled: true },
     altitude: { enabled: true },
     photoCode: { enabled: true },
   },
@@ -77,6 +79,7 @@ export class LocalStore extends EventTarget {
         else if (r === 'tinggi') (s as { resolution: string }).resolution = '1440';
         else if (!['720', '1080', '1440'].includes(r ?? '')) (s as { resolution: string }).resolution = '1080';
         this.settings = { ...DEFAULT_SETTINGS, ...s } as AppSettings;
+        if (!['app', 'gallery'].includes(this.settings.photoDest)) this.settings.photoDest = 'gallery';
       }
       const t = await idbGet<TemplateConfig>('kv', 'template');
       if (t) this.template = { ...clone(DEFAULT_TEMPLATE), ...t, version: t.version ?? 1, customFields: Array.isArray(t.customFields) ? t.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...t.elements } };
@@ -136,7 +139,8 @@ export class LocalStore extends EventTarget {
   async applyPreset(name: string): Promise<void> {
     const p = this.presets.find((x) => x.name === name);
     if (!p) return;
-    this.template = clone(p.template);
+    const pt = p.template;
+    this.template = { ...clone(DEFAULT_TEMPLATE), ...pt, version: pt.version ?? 1, customFields: Array.isArray(pt.customFields) ? pt.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...pt.elements } };
     await idbPut('kv', this.template, 'template');
     this.emit('template');
   }
@@ -397,7 +401,8 @@ export class LocalStore extends EventTarget {
     const versions = await this.listTemplateVersions();
     const v = versions.find((x) => x.id === id);
     if (!v) return;
-    this.template = clone(v.template);
+    const vt = v.template;
+    this.template = { ...clone(DEFAULT_TEMPLATE), ...vt, version: vt.version ?? 1, customFields: Array.isArray(vt.customFields) ? vt.customFields : [], elements: { ...DEFAULT_TEMPLATE.elements, ...vt.elements } };
     await idbPut('kv', this.template, 'template');
     await this.addAudit('template-version-restore', `Versi "${v.name}" dipulihkan`);
     this.emit('template');

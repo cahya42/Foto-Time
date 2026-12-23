@@ -29,6 +29,16 @@ export interface GeoServiceEvents {
   change: GeoState;
 }
 
+interface AddressFields {
+  road?: string;
+  village?: string;
+  district?: string;
+  regency?: string;
+  state?: string;
+  postcode?: string;
+  display?: string;
+}
+
 export class GeoService extends EventTarget {
   state: GeoState;
   private watchId: number | null = null;
@@ -130,6 +140,75 @@ export class GeoService extends EventTarget {
     this.emit();
   }
 
+  async averagePosition(samples = 5): Promise<void> {
+    if (!navigator.geolocation) {
+      this.state.status = 'unavailable';
+      this.state.error = 'Perangkat tidak mendukung geolokasi.';
+      this.emit();
+      return;
+    }
+    this.state.status = 'locating';
+    this.state.error = '';
+    this.emit();
+    const readings: GeolocationPosition[] = [];
+    for (let i = 0; i < samples; i++) {
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+        });
+        readings.push(pos);
+      } catch {
+        /* abaikan pembacaan yang gagal */
+      }
+      if (i < samples - 1) await new Promise((r) => window.setTimeout(r, 700));
+    }
+    if (readings.length === 0) {
+      this.state.status = 'error';
+      this.state.error = 'Gagal membaca GPS untuk rata-rata.';
+      this.emit();
+      return;
+    }
+    const lat = readings.reduce((a, p) => a + p.coords.latitude, 0) / readings.length;
+    const lon = readings.reduce((a, p) => a + p.coords.longitude, 0) / readings.length;
+    const accuracy = readings.reduce((a, p) => a + p.coords.accuracy, 0) / readings.length;
+    const altVals = readings.map((p) => p.coords.altitude).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const altitude = altVals.length ? altVals.reduce((a, b) => a + b, 0) / altVals.length : this.state.altitude;
+    const last = readings[readings.length - 1];
+    const result = detectMockLocation(
+      { lat: last.coords.latitude, lon: last.coords.longitude, accuracy: last.coords.accuracy, altitude: last.coords.altitude },
+      this.prevMock
+    );
+    this.prevMock = { lat: last.coords.latitude, lon: last.coords.longitude, accuracy: last.coords.accuracy, altitude: last.coords.altitude, repeats: result.repeats };
+    this.state.lat = lat;
+    this.state.lon = lon;
+    this.state.accuracy = accuracy;
+    if (altitude !== null && Number.isFinite(altitude)) this.state.altitude = altitude;
+    this.state.mockSuspected = result.suspected;
+    this.state.mockReason = result.reason;
+    this.state.status = 'ok';
+    this.state.updatedAt = Date.now();
+    this.state.error = '';
+    this.lastEnrich = null;
+    this.emit();
+    void this.enrich(lat, lon);
+    void this.persistLast();
+  }
+
+  setManualPosition(lat: number, lon: number): void {
+    this.state.lat = lat;
+    this.state.lon = lon;
+    this.state.accuracy = 10;
+    this.state.mockSuspected = false;
+    this.state.mockReason = '';
+    this.state.status = 'ok';
+    this.state.updatedAt = Date.now();
+    this.state.error = '';
+    this.lastEnrich = null;
+    this.emit();
+    void this.enrich(lat, lon);
+    void this.persistLast();
+  }
+
   private async enrich(lat: number, lon: number): Promise<void> {
     if (this.enrichTimer) window.clearTimeout(this.enrichTimer);
     this.enrichTimer = window.setTimeout(() => void this.doEnrich(lat, lon), 300);
@@ -146,7 +225,7 @@ export class GeoService extends EventTarget {
     // Reverse geocoding dengan cache
     if (!this.state.address || this.state.addressSource !== 'geocode' || moved) {
       try {
-        const key = `geo:addr:v3:${round4(lat)},${round4(lon)}`;
+        const key = `geo:addr:v4:${round4(lat)},${round4(lon)}`;
         const cached = await idbGet<string>('kv', key);
         if (cached) {
           this.state.address = cached;
@@ -194,11 +273,17 @@ export class GeoService extends EventTarget {
   }
 
   private async reverseGeocode(lat: number, lon: number): Promise<string> {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=id&addressdetails=1`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error('geocode http');
-    const j = await res.json();
-    const a = j?.address ?? {};
+    // 1) Coba Nominatim (OSM) terlebih dahulu dengan zoom=18.
+    let nom: any = null;
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=id&addressdetails=1`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) nom = await res.json();
+    } catch {
+      /* lanjut ke fallback */
+    }
+
+    const a = nom?.address ?? {};
     const parts: string[] = [];
     const add = (v?: string) => { if (v && !parts.includes(v)) parts.push(v); };
     add(a.house_number ? `${a.road ?? ''} No. ${a.house_number}`.trim() : a.road);
@@ -209,12 +294,68 @@ export class GeoService extends EventTarget {
     add(a.city_district || a.district);
     add(a.town || a.city || a.county || a.state_district);
     add(a.state);
+    if (a.postcode) add(`Kode Pos ${a.postcode}`);
+
+    let addr = parts.filter(Boolean).join(', ');
     // Jika data terlalu sedikit, gunakan nama lengkap dari Nominatim agar alamat tetap lengkap.
-    if (parts.length < 3 && j?.display_name) {
-      return String(j.display_name);
+    if (parts.length < 3 && nom?.display_name) {
+      addr = String(nom.display_name);
     }
-    if (parts.length === 0 && j?.display_name) parts.push(String(j.display_name));
-    return parts.filter(Boolean).join(', ') || (j?.display_name ? String(j.display_name) : '');
+    if (!addr && nom?.display_name) addr = String(nom.display_name);
+
+    // 2) Fallback provider: BigDataCloud (gratis, tanpa key) jika Nominatim kurang lengkap.
+    if (parts.length < 3) {
+      try {
+        const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=id`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const j = await res.json();
+          const locality = j?.locality || j?.city || '';
+          const principal = j?.principalSubdivision || '';
+          const country = j?.countryName || '';
+          const code = j?.postcode || '';
+          const street = j?.street || j?.road || '';
+          const bParts: string[] = [];
+          const bAdd = (v?: string) => { if (v && !bParts.includes(v)) bParts.push(v); };
+          bAdd(street);
+          bAdd(locality);
+          bAdd(principal);
+          bAdd(country);
+          if (code) bAdd(`Kode Pos ${code}`);
+          const bAddr = bParts.filter(Boolean).join(', ');
+          if (bAddr && (parts.length < 3 || bAddr.length > addr.length)) {
+            addr = bAddr;
+          }
+        }
+      } catch {
+        /* fallback gagal: biarkan alamat sebelumnya */
+      }
+    }
+
+    // 3) Fallback terakhir: Photon (Komoot) jika masih kurang.
+    if (parts.length < 3 && !addr) {
+      try {
+        const url = `https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=id`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) {
+          const j = await res.json();
+          const f = j?.features?.[0]?.properties ?? {};
+          const pParts: string[] = [];
+          const pAdd = (v?: string) => { if (v && !pParts.includes(v)) pParts.push(v); };
+          pAdd(f.street || f.name);
+          pAdd(f.district);
+          pAdd(f.city);
+          pAdd(f.state);
+          pAdd(f.postcode ? `Kode Pos ${f.postcode}` : '');
+          const pAddr = pParts.filter(Boolean).join(', ');
+          if (pAddr) addr = pAddr;
+        }
+      } catch {
+        /* fallback gagal */
+      }
+    }
+
+    return addr || (nom?.display_name ? String(nom.display_name) : '');
   }
 
   private async fetchWeather(lat: number, lon: number): Promise<WeatherInfo | null> {
@@ -227,7 +368,7 @@ export class GeoService extends EventTarget {
     return { temp: Number(c.temperature_2m), code: Number(c.weather_code), text: weatherText(Number(c.weather_code)) };
   }
 
-  private async getTile(z: number, x: number, y: number): Promise<HTMLImageElement | null> {
+  async getTile(z: number, x: number, y: number): Promise<HTMLImageElement | null> {
     const n = 2 ** z;
     const tx = ((x % n) + n) % n;
     const ty = Math.max(0, Math.min(n - 1, y));

@@ -622,7 +622,102 @@ export function drawOverlay(
     ctx.restore();
   }
 
-  // (kompas dihapus)
+  // Kompas arah (panel kanan atas)
+  if (tpl.elements.compass?.enabled) {
+    const hasHeading = typeof data.heading === 'number' && Number.isFinite(data.heading);
+    const hdg = hasHeading ? (((data.heading as number) % 360) + 360) % 360 : 0;
+    const dirs = ['U', 'TL', 'T', 'TG', 'S', 'BD', 'B', 'BL'];
+    const dir = hasHeading ? dirs[Math.round(hdg / 45) % 8] : '—';
+    const boxW = 23.5 * u;
+    const boxH = 24.6 * u;
+    const bx = width - pad - boxW;
+    const by = pad;
+    const cx = bx + boxW / 2;
+    const dialR = 8.4 * u;
+    const cy = by + 2.0 * u + dialR;
+    ctx.save();
+    // Panel
+    ctx.fillStyle = 'rgba(9,13,19,0.42)';
+    roundRect(ctx, bx, by, boxW, boxH, 2.2 * u);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, bx, by, boxW, boxH, 2.2 * u);
+    ctx.stroke();
+    // Penanda tetap di atas (arah hadap)
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - dialR + 0.55 * u);
+    ctx.lineTo(cx - 1.15 * u, cy - dialR - 1.35 * u);
+    ctx.lineTo(cx + 1.15 * u, cy - dialR - 1.35 * u);
+    ctx.closePath();
+    ctx.fill();
+    // Lingkaran kompas yang berputar (tanpa jarum)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((-hdg * Math.PI) / 180);
+    ctx.strokeStyle = withAlpha(accent, 0.85);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0, 0, dialR, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, dialR - 0.65 * u, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 24; i++) {
+      const ang = (i * 15 * Math.PI) / 180;
+      const major = i % 6 === 0;
+      const mid = i % 3 === 0;
+      const r1 = dialR - (major ? 1.55 * u : mid ? 1.15 * u : 0.9 * u);
+      const r2 = dialR - 0.3 * u;
+      ctx.strokeStyle = major ? withAlpha(accent, 0.95) : mid ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = major ? 1.6 : 1;
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(ang) * r1, -Math.cos(ang) * r1);
+      ctx.lineTo(Math.sin(ang) * r2, -Math.cos(ang) * r2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, 0.6 * u, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(accent, 0.9);
+    ctx.fill();
+    ctx.restore();
+    // Huruf mata angin: posisi ikut berputar, tetapi selalu tegak terbaca.
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const letters: Array<[string, number, number, string]> = [
+      ['U', 0, 3.4 * u, accent],
+      ['T', 90, 2.6 * u, '#f8fafc'],
+      ['S', 180, 3.1 * u, '#f8fafc'],
+      ['B', 270, 2.6 * u, '#f8fafc'],
+    ];
+    const letterR = dialR - 3.4 * u;
+    for (const [ch, deg, fs, col] of letters) {
+      const a = ((deg - hdg) * Math.PI) / 180;
+      setFont(ctx, ch === 'U' ? 800 : 700, fs);
+      ctx.fillStyle = col;
+      ctx.fillText(ch, cx + Math.sin(a) * letterR, cy - Math.cos(a) * letterR + 0.12 * u);
+    }
+    // Teks arah hadap
+    const sizeT = 3.6 * u;
+    const ty = by + boxH - 1.8 * u;
+    setFont(ctx, 800, sizeT);
+    ctx.textBaseline = 'alphabetic';
+    if (hasHeading) {
+      const rest = ` ${Math.round(hdg)}°`;
+      const wDir = ctx.measureText(dir).width;
+      const wRest = ctx.measureText(rest).width;
+      const startX = cx - (wDir + wRest) / 2;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = accent;
+      ctx.fillText(dir, startX, ty);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(rest, startX + wDir, ty);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillText('—', cx, ty);
+    }
+    ctx.restore();
+  }
 }
 function formatClockSafe(d: Date): string {
   return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).replace(/\./g, ':');
